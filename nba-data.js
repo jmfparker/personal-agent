@@ -146,7 +146,7 @@ export function calculateEmpiricalHitRate(games, propCategory, line, side, minSa
     assists: ["AST"], assist: ["AST"], ast: ["AST"],
     blocks: ["BLK"], block: ["BLK"], blk: ["BLK"],
     steals: ["STL"], steal: ["STL"], stl: ["STL"],
-    threes: ["3PT"], threepointers: ["3PT"], threepointer: ["3PT"], threepm: ["3PT"], threept: ["3PT"], "3p": ["3PT"],
+    threes: ["3PT"], "3pointers": ["3PT"], "3pointer": ["3PT"], "3pt": ["3PT"], "3pm": ["3PT"], "3p": ["3PT"], threepointers: ["3PT"], threepointer: ["3PT"], threepm: ["3PT"], threept: ["3PT"], "3p": ["3PT"],
     pra: ["PTS", "REB", "AST"], pr: ["PTS", "REB"], pa: ["PTS", "AST"], ra: ["REB", "AST"]
   };
   const keys = keyMap[category];
@@ -174,7 +174,7 @@ export function marketCategoryMatches(category, text) {
   const aliases = {
     points: ["points", "point", "pts"], rebounds: ["rebounds", "rebound", "reb"],
     assists: ["assists", "assist", "ast"], blocks: ["blocks", "block", "blk"],
-    steals: ["steals", "steal", "stl"], threes: ["threes", "3pointers", "3pointer", "3pt", "3pm"],
+    steals: ["steals", "steal", "stl"], threes: ["threes", "3pointers", "3pointer", "3pt", "3pm", "3p"], "3pointers": ["3pointers", "3pointer", "3pt", "3pm", "3p"], "3pt": ["3pt", "3pm", "3p"], "3pm": ["3pm", "3pt", "3p"],
     pra: ["pra", "pointsreboundsassists"], pr: ["pr", "pointsrebounds"],
     pa: ["pa", "pointsassists"], ra: ["ra", "reboundsassists"]
   };
