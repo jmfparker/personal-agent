@@ -241,6 +241,12 @@ a{color:#a8d9d0!important}
 <div id="systemPanel" role="dialog" aria-modal="true" aria-labelledby="systemTitle" style="display:none;position:fixed;inset:0;z-index:20;background:#000b;align-items:center;justify-content:center;padding:18px">
 <div class="memorybox"><h2 id="systemTitle">Aster system health</h2><p>Live service checks, usage controls, scheduled activity, and the latest daily performance report.</p>
 <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0"><button id="toggleAutoWork" type="button">Pause auto-work</button><button id="refreshSystem" type="button">Refresh</button></div>
+<div style="display:flex;gap:9px;flex-wrap:wrap;margin:10px 0;padding:12px;background:#151d26;border:1px solid #344653;border-radius:12px">
+<label style="font-size:12px;color:#b8c6d1">Runs/hour<input id="maxRunsHour" type="number" min="1" max="60" style="display:block;width:82px;margin-top:5px;padding:8px;border-radius:8px;background:#0d1821;color:white;border:1px solid #344958"></label>
+<label style="font-size:12px;color:#b8c6d1">Runs/day<input id="maxRunsDay" type="number" min="1" max="100" style="display:block;width:82px;margin-top:5px;padding:8px;border-radius:8px;background:#0d1821;color:white;border:1px solid #344958"></label>
+<label style="font-size:12px;color:#b8c6d1">Daily token budget<input id="dailyTokenBudget" type="number" min="5000" max="80000" step="1000" style="display:block;width:112px;margin-top:5px;padding:8px;border-radius:8px;background:#0d1821;color:white;border:1px solid #344958"></label>
+<button id="saveAgentSettings" type="button" style="align-self:end">Save limits</button>
+</div>
 <pre id="systemText" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto;background:#15171c;border:1px solid #41444d;border-radius:12px;padding:13px;font:13px/1.5 ui-monospace,monospace">Loading Aster status...</pre>
 <h3 style="margin:14px 0 6px">Recent activity</h3><pre id="activityText" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:24vh;overflow:auto;background:#15171c;border:1px solid #41444d;border-radius:12px;padding:13px;font:12px/1.5 ui-monospace,monospace">Loading activity...</pre>
 <div class="memoryActions"><span></span><div class="right"><button id="closeSystem" type="button">Close</button></div></div></div></div>
@@ -380,10 +386,23 @@ async function loadSystem(){
     if(!rr.ok||!sr.ok||!ar.ok)throw new Error("A system panel section could not be loaded.");
     agentSettings=settings.settings||agentSettings;
     $("toggleAutoWork").textContent=agentSettings.autoWorkEnabled?"Pause auto-work":"Resume auto-work";
+    $("maxRunsHour").value=agentSettings.maxRunsPerHour;
+    $("maxRunsDay").value=agentSettings.maxRunsPerDay;
+    $("dailyTokenBudget").value=agentSettings.dailyTokenBudget;
     $("activityText").textContent=(activity.activity||[]).length?(activity.activity||[]).map(x=>new Date(x.at).toLocaleString()+" · "+x.type+" · "+x.summary).join("\n"):"No recorded activity yet.";
     $("systemText").textContent=JSON.stringify({health,autoWorkSettings:agentSettings,latestDailyReport:report.report||"No daily report has been generated yet."},null,2);
   }catch(e){$("systemText").textContent="System check failed: "+e.message;}
 }
+$("saveAgentSettings").addEventListener("click",async()=>{
+  const values={maxRunsPerHour:Number($("maxRunsHour").value),maxRunsPerDay:Number($("maxRunsDay").value),dailyTokenBudget:Number($("dailyTokenBudget").value)};
+  $("saveAgentSettings").disabled=true;
+  try{
+    const r=await fetch("/settings",{method:"PUT",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(values)});
+    const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not save limits.");
+    agentSettings=d.settings;$("systemText").textContent="Safety limits saved.";await loadSystem();
+  }catch(e){$("systemText").textContent=e.message;}
+  finally{$("saveAgentSettings").disabled=false;}
+});
 $("toggleAutoWork").addEventListener("click",async()=>{
   const next=!agentSettings.autoWorkEnabled;
   $("toggleAutoWork").disabled=true;
