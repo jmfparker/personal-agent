@@ -247,8 +247,10 @@ function renderTasks(){
   const check=document.createElement("input");check.type="checkbox";check.checked=!!task.done;check.addEventListener("change",()=>updateTask(task.id,{done:check.checked}));
   const label=document.createElement("span");label.textContent=task.text;label.style.cssText="flex:1;overflow-wrap:anywhere;"+(task.done?"text-decoration:line-through;color:#9298a2":"");
   const plan=document.createElement("button");plan.type="button";plan.textContent=task.steps&&task.steps.length?"Re-plan":"Plan";plan.addEventListener("click",()=>planTask(task.id));
+  const work=document.createElement("button");work.type="button";work.textContent="Work";work.disabled=!!task.done||!Array.isArray(task.steps)||!task.steps.some(step=>!step.done);work.addEventListener("click",()=>runTask(task.id));
   const del=document.createElement("button");del.type="button";del.textContent="Delete";del.addEventListener("click",()=>deleteTask(task.id));
-  row.append(check,label,plan,del);list.appendChild(row);
+  row.append(check,label,plan,work,del);list.appendChild(row);
+  if(task.lastRun){const output=document.createElement("div");output.style.cssText="margin:0 0 8px 28px;padding:10px 12px;border-left:2px solid #3c9b68;background:#14251d;border-radius:8px;color:#d8e9dd;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere";const heading=document.createElement("strong");heading.textContent="Aster's latest work · "+new Date(task.lastRunAt||Date.now()).toLocaleString();output.appendChild(heading);output.appendChild(document.createTextNode("\\n"+task.lastRun));list.appendChild(output);}
   if(Array.isArray(task.steps)&&task.steps.length){
    const steps=document.createElement("div");steps.style.cssText="margin:0 0 8px 28px;padding:8px 12px;border-left:2px solid #596273;display:flex;flex-direction:column;gap:7px";
    task.steps.forEach((step,index)=>{const line=document.createElement("label");line.style.cssText="display:flex;gap:8px;align-items:flex-start;font-size:13px;color:#cbd2df";const box=document.createElement("input");box.type="checkbox";box.checked=!!step.done;box.addEventListener("change",()=>updateTaskStep(task.id,index,box.checked));const text=document.createElement("span");text.textContent=step.text;line.append(box,text);steps.appendChild(line);});
@@ -263,6 +265,11 @@ async function addTask(value){
 async function planTask(id){
  $("taskStatus").textContent="Aster is breaking this task into steps...";
  try{const r=await fetch("/tasks/plan",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({id})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not plan task.");taskItems=d.tasks;renderTasks();$("taskStatus").textContent="Plan saved. Work through the steps and check them off as you go.";}
+ catch(e){$("taskStatus").textContent=e.message;}
+}
+async function runTask(id){
+ $("taskStatus").textContent="Aster is working on the next steps...";
+ try{const r=await fetch("/tasks/run",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({id})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not run task.");taskItems=d.tasks;renderTasks();$("taskStatus").textContent="Aster finished a research pass. Review its work and check off only the steps you consider complete.";}
  catch(e){$("taskStatus").textContent=e.message;}
 }
 async function updateTaskStep(id,index,done){
@@ -377,7 +384,7 @@ export default {
     if (url.pathname === "/diagnostic" && request.method === "GET") {
       return new Response(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aster password check</title><main style="font:16px system-ui;max-width:420px;margin:15vh auto;padding:24px"><h2>Aster password check</h2><p>Enter the same password you use to unlock Aster. It is checked on the server and never displayed or saved by this page.</p><form id="f"><input id="p" type="password" autocomplete="off" required style="box-sizing:border-box;width:100%;padding:12px"><button style="margin-top:12px;padding:10px">Check password</button></form><p id="result"></p></main><script>document.getElementById("f").addEventListener("submit",async e=>{e.preventDefault();const p=document.getElementById("p");const result=document.getElementById("result");const password=p.value;p.value="";result.textContent="Checking...";try{const r=await fetch("/diagnostic",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password})});const d=await r.json();if(!d.matches){result.textContent="NO MATCH: the password entered differs from the deployed secret.";return;}result.textContent="Password matches. Testing Aster's actual login request...";const h=await fetch("/history",{headers:{"Authorization":"Bearer "+password,"Cache-Control":"no-store"}});const body=await h.json().catch(()=>({}));result.textContent=h.status===200?"MATCH + LOGIN API ACCEPTED (HTTP 200). The issue is in the page's login flow.":"MATCH, BUT LOGIN API RETURNED HTTP "+h.status+": "+(body.error||"No error details.");}catch{result.textContent="Check failed. Try again.";}});</script>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
-    if (!["/chat", "/history", "/memory", "/briefing", "/tasks", "/tasks/plan", "/metrics"].includes(url.pathname)) return new Response("Not found", { status: 404 });
+    if (!["/chat", "/history", "/memory", "/briefing", "/tasks", "/tasks/plan", "/tasks/run", "/metrics"].includes(url.pathname)) return new Response("Not found", { status: 404 });
     if (!env.GROQ_API_KEY || !env.ASTER_ACCESS_PASSWORD || !env.ASTER_MEMORY) {
       const missing = [!env.GROQ_API_KEY && "GROQ_API_KEY", !env.ASTER_ACCESS_PASSWORD && "ASTER_ACCESS_PASSWORD", !env.ASTER_MEMORY && "ASTER_MEMORY KV binding"].filter(Boolean);
       return Response.json({ error: "Aster is not fully configured: " + missing.join(", ") + " missing." }, { status: 503 });
@@ -405,6 +412,51 @@ export default {
         return Response.json({ briefing: saved || null, status: status || null });
       } catch {
         return Response.json({ error: "Could not load the latest briefing." }, { status: 500 });
+      }
+    }
+    if (url.pathname === "/tasks/run" && request.method === "POST") {
+      try {
+        const body = await request.json();
+        if (typeof body.id !== "string") return Response.json({ error: "Task ID is required." }, { status: 400 });
+        const tasks = await env.ASTER_MEMORY.get("tasks:main", "json") || [];
+        const task = tasks.find(item => item.id === body.id);
+        if (!task) return Response.json({ error: "Task not found." }, { status: 404 });
+        if (task.done) return Response.json({ error: "This task is already marked complete." }, { status: 409 });
+        if (!Array.isArray(task.steps) || !task.steps.length) return Response.json({ error: "Plan this task before asking Aster to work on it." }, { status: 400 });
+        const pending = task.steps.map((step,index)=>({ ...step,index })).filter(step=>!step.done).slice(0,3);
+        if (!pending.length) return Response.json({ error: "All planned steps are already checked off." }, { status: 409 });
+        const profile = await env.ASTER_MEMORY.get("profile:main") || "";
+        const previous = task.lastRun ? "\\nPrevious work (avoid repeating it):\\n" + task.lastRun.slice(0,5000) : "";
+        const response = await groqRequest(env, {
+          method: "POST",
+          headers: { "Authorization": "Bearer " + env.GROQ_API_KEY, "Content-Type": "application/json", "User-Agent": "AsterPersonalAgent/1.0" },
+          body: JSON.stringify({
+            model: MODEL,
+            messages: [
+              { role: "system", content: "You are Aster's read-only task execution engine. Actually work on the supplied steps: research, analyze, calculate, draft, compare, and produce concrete findings or deliverables. Use web search when current or factual external information is needed. Work on at most three steps in this pass. For each step, clearly state what you did, the result, and any sources/URLs. Never claim a step is complete if you only described how someone else could do it. Do not send messages, access private accounts, spend money, purchase, delete, modify external systems, or take consequential actions. If a step requires such an action, explain that it is waiting for the user's approval. Be explicit about uncertainty and failures. Return a useful, concise work report organized by step number." },
+              { role: "user", content: "Task: " + task.text + "\\nPending steps to work on now:\\n" + pending.map(step=>(step.index+1)+". "+step.text).join("\\n") + (profile ? "\\nRelevant saved context: " + profile : "") + previous }
+            ],
+            tools: [{ type: "browser_search" }],
+            tool_choice: "auto",
+            reasoning_effort: "low",
+            max_completion_tokens: 1800,
+            temperature: 0.2
+          })
+        });
+        if (!response.ok) {
+          const message = response.status === 429 ? "Groq's usage limit is reached. Aster paused this task; try again after the quota resets." : "Aster could not execute this pass (HTTP " + response.status + ").";
+          return Response.json({ error: message }, { status: response.status === 429 ? 429 : 502 });
+        }
+        const data = await response.json();
+        const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+        if (typeof content !== "string" || !content.trim()) return Response.json({ error: "Aster returned no usable work report. The task remains unchanged." }, { status: 502 });
+        task.lastRun = content.trim().slice(0,10000);
+        task.lastRunAt = new Date().toISOString();
+        task.status = "awaiting_review";
+        await env.ASTER_MEMORY.put("tasks:main", JSON.stringify(tasks));
+        return Response.json({ ok: true, tasks, report: task.lastRun });
+      } catch {
+        return Response.json({ error: "Aster's task run failed. The saved task and its steps were left unchanged." }, { status: 500 });
       }
     }
     if (url.pathname === "/tasks/plan" && request.method === "POST") {
