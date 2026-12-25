@@ -146,7 +146,7 @@ export function calculateEmpiricalHitRate(games, propCategory, line, side, minSa
     assists: ["AST"], assist: ["AST"], ast: ["AST"],
     blocks: ["BLK"], block: ["BLK"], blk: ["BLK"],
     steals: ["STL"], steal: ["STL"], stl: ["STL"],
-    threes: ["3PT"], "3pointers": ["3PT"], "3pointer": ["3PT"], "3pt": ["3PT"], "3pm": ["3PT"], "3p": ["3PT"], threepointers: ["3PT"], threepointer: ["3PT"], threepm: ["3PT"], threept: ["3PT"], "3p": ["3PT"],
+    threes: ["3PT"], "3pointers": ["3PT"], "3pointer": ["3PT"], "3pt": ["3PT"], "3pm": ["3PT"], "3p": ["3PT"], threepointers: ["3PT"], threepointer: ["3PT"], threepm: ["3PT"], threept: ["3PT"],
     pra: ["PTS", "REB", "AST"], pr: ["PTS", "REB"], pa: ["PTS", "AST"], ra: ["REB", "AST"]
   };
   const keys = keyMap[category];
