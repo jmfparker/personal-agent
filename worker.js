@@ -258,7 +258,7 @@ async function runNbaResearch(env) {
     const injuryCache = new Map();
     const candidateValidation = [];
     let espnTeamIndex = new Map();
-    if (proposedCandidates.length) {
+    if (upcomingGames.length) {
       try {
         const teamsResponse = await fetch("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams", { headers: { "Accept": "application/json" }, signal: AbortSignal.timeout(7000) });
         if (!teamsResponse.ok) throw new Error("ESPN teams index HTTP " + teamsResponse.status);
@@ -268,6 +268,51 @@ async function runNbaResearch(env) {
       } catch (error) {
         candidateValidation.push({ accepted: false, reason: "ESPN team index unavailable: " + String(error?.message || error).slice(0, 140) });
       }
+    }
+    // Do not let an empty/omitted LLM JSON response silently terminate the
+    // pipeline. Build a bounded candidate pool from ESPN's current rosters for
+    // teams in verified upcoming games; the normal schedule, roster, game-log,
+    // injury and sportsbook checks still decide what survives.
+    if (!proposedCandidates.length && scheduleVerified && espnTeamIndex.size) {
+      const fallbackByTeam = new Map();
+      const scheduledTeams = [...new Set(upcomingGames.flatMap(game => [normalizeTeam(game.away), normalizeTeam(game.home)]))];
+      for (const team of scheduledTeams) {
+        const teamId = espnTeamIndex.get(team);
+        if (!teamId) {
+          candidateValidation.push({ accepted: false, reason: "fallback candidate generation: no ESPN team ID for " + team });
+          continue;
+        }
+        try {
+          const url = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/" + encodeURIComponent(teamId) + "/roster";
+          const response = await fetch(url, { headers: { "Accept": "application/json", "User-Agent": "Mozilla/5.0 (compatible; AsterRosterCheck/1.0)" }, signal: AbortSignal.timeout(7000) });
+          if (!response.ok) throw new Error("ESPN roster HTTP " + response.status);
+          const data = await response.json();
+          if (!Array.isArray(data?.athletes)) throw new Error("ESPN roster response missing athletes");
+          rosterCache.set(team, Promise.resolve({ data: data.athletes, url }));
+          const athletes = data.athletes.filter(athlete => athlete && (athlete.id || athlete.athlete?.id) && (athlete.fullName || athlete.displayName || athlete.name));
+          const selected = athletes.slice(0, 2);
+          fallbackByTeam.set(team, selected);
+        } catch (error) {
+          candidateValidation.push({ accepted: false, reason: "fallback roster fetch failed for " + team + ": " + String(error?.message || error).slice(0, 120) });
+        }
+      }
+      // Spread candidates across the slate instead of filling the list from one team.
+      for (const game of upcomingGames) {
+        for (const [team, opponent] of [[normalizeTeam(game.away), normalizeTeam(game.home)], [normalizeTeam(game.home), normalizeTeam(game.away)]]) {
+          const athlete = (fallbackByTeam.get(team) || []).shift();
+          if (!athlete || proposedCandidates.length >= 10) continue;
+          const fullName = String(athlete.fullName || athlete.displayName || athlete.name || "").trim();
+          const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(game.tipUtc));
+          const getPart = type => parts.find(part => part.type === type)?.value || "";
+          proposedCandidates.push({
+            fullName, team, opponent,
+            gameDate: getPart("year") + "-" + getPart("month") + "-" + getPart("day"),
+            propCategory: "points",
+            reason: "Deterministic fallback candidate selected from the current ESPN roster because the research model returned no structured candidates; game-log and market validation required."
+          });
+        }
+      }
+      if (!proposedCandidates.length) candidateValidation.push({ accepted: false, reason: "fallback candidate generation produced no roster-backed candidates from verified upcoming games" });
     }
     for (const candidate of proposedCandidates) {
       const scheduleCheck = validateCandidateAgainstSchedule(candidate, officialSchedule, now.getTime());
