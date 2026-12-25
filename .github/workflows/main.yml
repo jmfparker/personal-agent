@@ -28,11 +28,12 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Check JavaScript syntax
-        run: |
-          node --check worker.js
-          node --check runtime.js
-          node --check app-builder.js
+      - name: Check worker syntax
+        run: node --check worker.js
+      - name: Check runtime syntax
+        run: node --check runtime.js
+      - name: Check App Builder syntax
+        run: node --check app-builder.js
       - name: Run resilience and cache tests
         run: node --test runtime.test.js
 
