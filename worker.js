@@ -176,15 +176,29 @@ const $=id=>document.getElementById(id);
 let token=sessionStorage.getItem("aster_access")||"";
 let history=[];
 function save(){localStorage.setItem("aster_chat",JSON.stringify(history.slice(-40)));}
+function showLoginError(message){
+ const el=$("error");
+ el.textContent=message;
+ el.style.display="block";
+ el.style.background="#3b2024";
+ el.style.border="1px solid #a6535d";
+ el.style.borderRadius="8px";
+ el.style.padding="12px";
+ el.style.marginTop="12px";
+ el.style.minHeight="24px";
+}
 async function loadHistory(requestToken=token){
+ $("status").textContent="Checking password with Aster...";
  try{
-  const r=await fetch("/history",{headers:{"Authorization":"Bearer "+requestToken,"Cache-Control":"no-store"}});
-  const d=await r.json().catch(()=>({}));
+  const r=await fetch("/history",{method:"GET",cache:"no-store",headers:{"Authorization":"Bearer "+requestToken}});
+  const raw=await r.text();
+  let d={};
+  try{d=JSON.parse(raw);}catch{}
   if(!r.ok){
    if(r.status===401){sessionStorage.removeItem("aster_access");token="";}
    $("login").style.display="flex";
-   $("error").textContent="Login request failed (HTTP "+r.status+"): "+(d.error||"No details returned.");
-   $("status").textContent="";
+   showLoginError("Aster replied with HTTP "+r.status+": "+(d.error||raw.slice(0,180)||"No response details."));
+   $("status").textContent="Login failed";
    return false;
   }
   token=requestToken;
@@ -197,8 +211,8 @@ async function loadHistory(requestToken=token){
   return true;
  }catch(e){
   $("login").style.display="flex";
-  $("error").textContent="Could not contact Aster: "+(e&&e.message?e.message:"network error");
-  $("status").textContent="";
+  showLoginError("Browser error: "+(e&&e.message?e.message:String(e)));
+  $("status").textContent="Login failed";
   return false;
  }
 }
@@ -208,7 +222,7 @@ if(!history.length){const intro=document.createElement("div");intro.id="intro";i
 history.forEach(m=>{const el=document.createElement("div");el.className="msg "+(m.role==="user"?"user":"assistant");if(m.role==="assistant"){const re=/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g;let last=0,match;while((match=re.exec(m.content))){el.appendChild(document.createTextNode(m.content.slice(last,match.index)));const a=document.createElement("a");a.textContent=match[1];a.href=match[2];a.target="_blank";a.rel="noopener noreferrer";a.style.color="#a9c7ff";a.style.textDecoration="underline";el.appendChild(a);last=re.lastIndex;}el.appendChild(document.createTextNode(m.content.slice(last)));}else{el.textContent=m.content;}$("messages").appendChild(el);});
 $("messages").scrollTop=$("messages").scrollHeight;
 }
-async function unlock(value){$("error").textContent="";$("status").textContent="Checking password...";await loadHistory(value);}
+async function unlock(value){$("error").textContent="";$("error").style.display="block";$("error").textContent="Contacting Aster...";await loadHistory(value);}
 if(token){unlock(token);}
 $("loginform").addEventListener("submit",e=>{e.preventDefault();const value=$("password").value;$("password").value="";unlock(value);});
 async function openMemory(){try{$("memoryStatus").textContent="Loading memory...";const r=await fetch("/memory",{headers:{"Authorization":"Bearer "+token}});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load memory.");$("memoryText").value=d.memory||"";$("memoryStatus").textContent=d.memory?"Loaded. Edit any detail you want to change or remove.":"No long-term memory saved yet.";$("memoryPanel").style.display="flex";$("memoryText").focus();}catch(e){$("status").textContent=e.message;}}
