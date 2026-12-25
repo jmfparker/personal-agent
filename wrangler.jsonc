@@ -1,5 +1,5 @@
 {
-  "name": "aster-chat",
+  "name": "personal-agent",
   "main": "worker.js",
   "compatibility_date": "2026-12-25"
 }
