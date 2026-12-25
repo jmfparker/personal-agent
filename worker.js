@@ -271,10 +271,19 @@ export default {
         "referrer-policy": "no-referrer"
       }});
     }
-    // Safe deployment diagnostic: exposes configuration presence and password length only, never its value.
-    if (request.method === "GET" && url.pathname === "/diagnostic") {
-      const configuredPassword = typeof env.ASTER_ACCESS_PASSWORD === "string" ? env.ASTER_ACCESS_PASSWORD.trim() : "";
-      return Response.json({ app: "Aster", deployment: "auth-diagnostic-2026-12-25", passwordConfigured: configuredPassword.length > 0, passwordLength: configuredPassword.length, memoryBindingConfigured: !!env.ASTER_MEMORY, groqConfigured: !!env.GROQ_API_KEY }, { headers: { "cache-control": "no-store" } });
+    // Temporary password check: compares input server-side and never returns or logs either password.
+    if (url.pathname === "/diagnostic" && request.method === "POST") {
+      try {
+        const body = await request.json();
+        const supplied = typeof body.password === "string" ? body.password.trim() : "";
+        const expected = typeof env.ASTER_ACCESS_PASSWORD === "string" ? env.ASTER_ACCESS_PASSWORD.trim() : "";
+        return Response.json({ matches: supplied.length > 0 && supplied.length === expected.length && supplied === expected }, { headers: { "cache-control": "no-store" } });
+      } catch {
+        return Response.json({ error: "Invalid check request." }, { status: 400 });
+      }
+    }
+    if (url.pathname === "/diagnostic" && request.method === "GET") {
+      return new Response(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aster password check</title><main style="font:16px system-ui;max-width:420px;margin:15vh auto;padding:24px"><h2>Aster password check</h2><p>Enter the same password you use to unlock Aster. It is checked on the server and never displayed or saved by this page.</p><form id="f"><input id="p" type="password" autocomplete="off" required style="box-sizing:border-box;width:100%;padding:12px"><button style="margin-top:12px;padding:10px">Check password</button></form><p id="result"></p></main><script>document.getElementById("f").addEventListener("submit",async e=>{e.preventDefault();const p=document.getElementById("p");const result=document.getElementById("result");result.textContent="Checking...";try{const r=await fetch("/diagnostic",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password:p.value})});const d=await r.json();p.value="";result.textContent=d.matches?"MATCH: Cloudflare accepts this password.":"NO MATCH: the password entered differs from the deployed secret.";}catch{p.value="";result.textContent="Check failed. Try again.";}});</script>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
     if (!["/chat", "/history", "/memory", "/briefing"].includes(url.pathname)) return new Response("Not found", { status: 404 });
     if (!env.GROQ_API_KEY || !env.ASTER_ACCESS_PASSWORD || !env.ASTER_MEMORY) {
