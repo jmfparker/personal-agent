@@ -95,7 +95,8 @@ export default {
       return new Response("Not found", { status: 404 });
     }
     if (!env.GROQ_API_KEY || !env.ASTER_ACCESS_PASSWORD) {
-      return Response.json({ error: "Aster config check: GROQ_API_KEY " + (env.GROQ_API_KEY ? "present" : "MISSING") + "; ASTER_ACCESS_PASSWORD " + (env.ASTER_ACCESS_PASSWORD ? "present" : "MISSING") + "." }, { status: 503 });
+      const availableNames = Object.keys(env).sort();
+      return Response.json({ error: "Aster config check: GROQ_API_KEY " + (env.GROQ_API_KEY ? "present" : "MISSING") + "; ASTER_ACCESS_PASSWORD " + (env.ASTER_ACCESS_PASSWORD ? "present" : "MISSING") + ". Runtime bindings visible to this Worker: " + (availableNames.join(", ") || "(none)") }, { status: 503 });
     }
     const auth = request.headers.get("Authorization") || "";
     const supplied = auth.startsWith("Bearer ") ? auth.slice(7) : "";
