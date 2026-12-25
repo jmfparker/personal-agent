@@ -2,9 +2,14 @@ import { groqRequest, cachedJson, readOperationalMetrics } from "./runtime.js";
 import { handleStudio } from "./app-builder.js";
 const MODEL = "openai/gpt-oss-20b";
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
-const DEFAULT_AGENT_SETTINGS = { autoWorkEnabled: true, maxRunsPerHour: 60, maxRunsPerDay: 60, dailyTokenBudget: 40000, cooldownUntil: null };
+const DEFAULT_AGENT_SETTINGS = { autoWorkEnabled: true, maxRunsPerHour: 60, maxRunsPerDay: 60, dailyTokenBudget: 10000000, cooldownUntil: null };
 async function readAgentSettings(env) {
   const saved = await env.ASTER_MEMORY.get("ops:settings", "json") || {};
+  // Upgrade the old default automatically, while preserving any custom budget the user chose.
+  if (saved.dailyTokenBudget === 40000) {
+    saved.dailyTokenBudget = DEFAULT_AGENT_SETTINGS.dailyTokenBudget;
+    await env.ASTER_MEMORY.put("ops:settings", JSON.stringify(saved));
+  }
   return { ...DEFAULT_AGENT_SETTINGS, ...saved };
 }
 async function appendActivity(env, event) {
@@ -700,7 +705,7 @@ export default {
         const current = await readAgentSettings(env);
         const next = { ...current };
         if (typeof body.autoWorkEnabled === "boolean") next.autoWorkEnabled = body.autoWorkEnabled;
-        for (const [key,min,max] of [["maxRunsPerHour",1,60],["maxRunsPerDay",1,100],["dailyTokenBudget",5000,80000]]) {
+        for (const [key,min,max] of [["maxRunsPerHour",1,60],["maxRunsPerDay",1,100],["dailyTokenBudget",5000,10000000]]) {
           if (body[key] !== undefined) {
             if (!Number.isInteger(body[key]) || body[key] < min || body[key] > max) return Response.json({ error: key + " is outside the allowed range." }, { status: 400 });
             next[key] = body[key];
