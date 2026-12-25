@@ -255,6 +255,7 @@ async function runNbaResearch(env) {
     // Enforce schedule and roster truth in code before any market lookup.
     const proposedCandidates = parseCandidateJson(passes[1]);
     const rosterCache = new Map();
+    const injuryCache = new Map();
     const candidateValidation = [];
     let espnTeamIndex = new Map();
     if (proposedCandidates.length) {
@@ -294,7 +295,17 @@ async function runNbaResearch(env) {
         const statsData = await statsResponse.json();
         const statsJson = JSON.stringify(statsData);
         if (!statsData || statsJson.length < 100) throw new Error("ESPN player game-log returned no usable data");
-        candidateValidation.push({ accepted: true, candidate: { fullName: String(candidate.fullName).trim(), team, opponent: scheduleCheck.opponent, gameDate: String(candidate.gameDate), propCategory: String(candidate.propCategory).trim(), reason: String(candidate.reason || "").slice(0, 400), rosterSourceUrl: rosterResult.url, rosterSourceUpdatedAt: stamp, statsSourceUrl, statsSourceUpdatedAt: stamp, recentStatsSummary: statsJson.slice(0, 1400), scheduledGame: { away: scheduleCheck.game.away, home: scheduleCheck.game.home, tipUtc: scheduleCheck.game.tipUtc } } });
+        if (!injuryCache.has(team)) {
+          injuryCache.set(team, (async () => {
+            const url = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/" + encodeURIComponent(teamId) + "/injuries";
+            const response = await fetch(url, { headers: { "Accept": "application/json" }, signal: AbortSignal.timeout(6000) });
+            if (!response.ok) return { url, available: false, reason: "HTTP " + response.status };
+            const data = await response.json();
+            return { url, available: true, data };
+          })());
+        }
+        const injuryEvidence = await injuryCache.get(team);
+        candidateValidation.push({ accepted: true, candidate: { fullName: String(candidate.fullName).trim(), team, opponent: scheduleCheck.opponent, gameDate: String(candidate.gameDate), propCategory: String(candidate.propCategory).trim(), reason: String(candidate.reason || "").slice(0, 400), rosterSourceUrl: rosterResult.url, rosterSourceUpdatedAt: stamp, statsSourceUrl, statsSourceUpdatedAt: stamp, recentStatsSummary: statsJson.slice(0, 1400), injurySourceUrl: injuryEvidence.url, injuryFetchedAt: stamp, injuryReportAvailable: injuryEvidence.available, injuryReportData: injuryEvidence.available ? JSON.stringify(injuryEvidence.data).slice(0, 900) : injuryEvidence.reason, scheduledGame: { away: scheduleCheck.game.away, home: scheduleCheck.game.home, tipUtc: scheduleCheck.game.tipUtc } } });
       } catch (error) { candidateValidation.push({ player: candidate.fullName, accepted: false, reason: "current roster or ESPN game-log verification failed: " + String(error?.message || error).slice(0, 140) }); }
     }
     const verifiedCandidates = candidateValidation.filter(item => item.accepted).map(item => item.candidate);
