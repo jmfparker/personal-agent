@@ -227,7 +227,7 @@ async function runNbaResearch(env) {
         "PLAYER / ROSTER / PROJECTION CONTEXT: Identify plausible props on today's remaining slate. For every candidate independently verify the player's CURRENT NBA team using NBA.com player profile, official roster or recent official transaction. Do not rely on historical team associations, fantasy pages or search snippets alone. Cross-check that the verified team is actually in the scheduled matchup. Gather current-season and recent game logs with sample sizes, minutes, role, usage, rates and opponent matchup. If team membership or matchup cannot be verified from an official source, mark the candidate FAIL / ineligible. Explicitly reject stale-roster mismatches such as a player assigned to a former team."
       ].join(" ")),
       searchPass("availability", [
-        "INJURIES / LIVE MARKET / INDEPENDENT CHECK: Find the latest official NBA injury report and expected lineups for remaining games; include report update time and each candidate's current status. Independently verify the exact game, opponent, official tip time/timezone, and that the game has NOT started at the research timestamp. Find exact current FanDuel player prop market, line and American odds. Prefer FanDuel directly; otherwise use a reputable odds board only if it explicitly labels the book FanDuel and provides a current update timestamp. Do not substitute another book's line. Mark any missing, stale, mismatched or unverifiable field FAIL; never infer it. End with machine-readable lines: FANDUEL_MARKETS_VERIFIED: [integer count of distinct exact current player-prop markets verified]; FANDUEL_MARKETS_UNVERIFIED: [integer count of plausible candidates without a fully verified exact market]. Count only markets with player, matchup, game date, market, line, American odds, explicit FanDuel label and current timestamp all verified. If none qualify, write zero."
+        "INJURIES / LIVE MARKET / INDEPENDENT CHECK: Find the latest official NBA injury report and expected lineups for remaining games; include report update time and each candidate's current status. Independently verify the exact game, opponent, official tip time/timezone, and that the game has NOT started at the research timestamp. Find exact current FanDuel player prop market, line and American odds. Prefer FanDuel directly; otherwise use a reputable odds board only if it explicitly labels the book FanDuel and provides a current update timestamp. Do not substitute another book's line. Mark any missing, stale, mismatched or unverifiable field FAIL; never infer it. For every plausible candidate you investigate, state exactly which required field failed and why: FanDuel direct page inaccessible/blocked, no source explicitly labels the book FanDuel, line missing, American odds missing, timestamp missing/stale, player/team/game mismatch, or injury status unverified. Do not count search snippets as verified markets. End with these machine-readable lines, using integer counts: FANDUEL_CANDIDATES_CHECKED: N; FANDUEL_MARKETS_VERIFIED: N; FANDUEL_MARKETS_UNVERIFIED: N; FANDUEL_FAILURE_COUNTS: direct_access_blocked=N; no_explicit_fanduel_source=N; missing_line=N; missing_odds=N; missing_timestamp=N; stale_or_mismatched=N; injury_status_unverified=N. Count only markets with player, matchup, game date, market, line, American odds, explicit FanDuel label and current timestamp all verified. Count each candidate once in CANDIDATES_CHECKED and UNVERIFIED; a candidate may contribute to multiple failure reason counts. If no plausible candidates were investigated, write zero for all counts and explicitly say why no candidates were found. Never invent counts; if a category cannot be determined, use 0 and state the limitation in prose."
       ].join(" "))
     ]);
 
@@ -404,9 +404,40 @@ async function runNbaResearch(env) {
       (conflictGames.length
         ? "\n\nGames with uncertain status (" + conflictGames.length + "): " + conflictGames.map(gameLabel).join("; ") + "."
         : "") +
-      "\n\n" + (accepted.length ? reportText : "No bets are being recommended. " +
-        "Candidates rejected: " + rejectedReasons.schedule + " schedule, " +
-        rejectedReasons.market + " market, " + rejectedReasons.value + " value.") +
+      "\n\n" + (accepted.length ? reportText : "No bets are being recommended.") +
+      "\n\nFINAL CANDIDATE VALIDATION: " + (hasPickSections
+        ? pickSections.length + " formatted pick candidate(s) reached deterministic validation; " +
+          accepted.length + " passed; " + rejectedReasons.schedule + " failed schedule, " +
+          rejectedReasons.market + " failed exact-market checks, and " +
+          rejectedReasons.value + " failed value checks."
+        : "0 formatted pick candidates reached deterministic validation. The model supplied no candidate pick sections, so the rejection counters are not applicable—not zero rejected bets.") +
+      "\n\nFANDUEL MARKET ACCESS DIAGNOSTICS: " + (() => {
+        const evidence = String(passes[2] || "");
+        const readCount = label => Number((evidence.match(new RegExp(label + ":\\s*(\\d+)", "i")) || [])[1] || 0);
+        const checkedMatch = evidence.match(/FANDUEL_CANDIDATES_CHECKED:\\s*(\\d+)/i);
+        const verified = readCount("FANDUEL_MARKETS_VERIFIED");
+        const unverified = readCount("FANDUEL_MARKETS_UNVERIFIED");
+        const checked = checkedMatch ? Number(checkedMatch[1]) : null;
+        const reasonLabels = [
+          ["FanDuel direct access blocked", "direct_access_blocked"],
+          ["No source explicitly labeled FanDuel", "no_explicit_fanduel_source"],
+          ["Line missing", "missing_line"],
+          ["American odds missing", "missing_odds"],
+          ["Timestamp missing or stale", "missing_timestamp"],
+          ["Player/team/game mismatch", "stale_or_mismatched"],
+          ["Injury status unverified", "injury_status_unverified"]
+        ];
+        const reasons = reasonLabels.map(([label, key]) => [label, readCount(key)]).filter(item => item[1] > 0);
+        const base = "Availability pass: " + (checked === null ? "candidate count not reported" : checked + " candidates checked") +
+          "; " + verified + " exact markets verified; " + unverified + " candidates left unverified.";
+        return base + (reasons.length
+          ? " Reported blockers: " + reasons.map(([label, count]) => label + " (" + count + ")").join(", ") + "."
+          : checked === 0
+            ? " No candidate market reached source verification; the availability pass reported zero candidates."
+            : checked === null
+              ? " Failure-reason counters were not supplied by the availability pass; diagnostic detail is unavailable."
+              : " No specific failure reason was counted. Review the availability dossier for its per-candidate notes.");
+      })() +
       "\n\nResearch timestamp: " + stamp + ". Lines and injury statuses can change; re-check before acting.";
 
     // Deterministically correct every displayed FanDuel implied probability from its American odds.
