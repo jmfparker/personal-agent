@@ -245,13 +245,28 @@ function renderTasks(){
   const row=document.createElement("div");row.style.cssText="display:flex;align-items:center;gap:10px;padding:10px;border:1px solid #41444d;border-radius:12px";
   const check=document.createElement("input");check.type="checkbox";check.checked=!!task.done;check.addEventListener("change",()=>updateTask(task.id,{done:check.checked}));
   const label=document.createElement("span");label.textContent=task.text;label.style.cssText="flex:1;overflow-wrap:anywhere;"+(task.done?"text-decoration:line-through;color:#9298a2":"");
+  const plan=document.createElement("button");plan.type="button";plan.textContent=task.steps&&task.steps.length?"Re-plan":"Plan";plan.addEventListener("click",()=>planTask(task.id));
   const del=document.createElement("button");del.type="button";del.textContent="Delete";del.addEventListener("click",()=>deleteTask(task.id));
-  row.append(check,label,del);list.appendChild(row);
+  row.append(check,label,plan,del);list.appendChild(row);
+  if(Array.isArray(task.steps)&&task.steps.length){
+   const steps=document.createElement("div");steps.style.cssText="margin:0 0 8px 28px;padding:8px 12px;border-left:2px solid #596273;display:flex;flex-direction:column;gap:7px";
+   task.steps.forEach((step,index)=>{const line=document.createElement("label");line.style.cssText="display:flex;gap:8px;align-items:flex-start;font-size:13px;color:#cbd2df";const box=document.createElement("input");box.type="checkbox";box.checked=!!step.done;box.addEventListener("change",()=>updateTaskStep(task.id,index,box.checked));const text=document.createElement("span");text.textContent=step.text;line.append(box,text);steps.appendChild(line);});
+   list.appendChild(steps);
+  }
  });
  $("taskStatus").textContent=taskItems.filter(t=>!t.done).length+" active · "+taskItems.filter(t=>t.done).length+" completed";
 }
 async function addTask(value){
  const r=await fetch("/tasks",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({text:value})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not add task.");taskItems=d.tasks;renderTasks();
+}
+async function planTask(id){
+ $("taskStatus").textContent="Aster is breaking this task into steps...";
+ try{const r=await fetch("/tasks/plan",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({id})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not plan task.");taskItems=d.tasks;renderTasks();$("taskStatus").textContent="Plan saved. Work through the steps and check them off as you go.";}
+ catch(e){$("taskStatus").textContent=e.message;}
+}
+async function updateTaskStep(id,index,done){
+ try{const r=await fetch("/tasks",{method:"PATCH",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({id,stepIndex:index,stepDone:done})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not update step.");taskItems=d.tasks;renderTasks();}
+ catch(e){$("taskStatus").textContent=e.message;await loadTasks();}
 }
 async function updateTask(id,changes){
  try{const r=await fetch("/tasks",{method:"PATCH",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({id,...changes})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not update task.");taskItems=d.tasks;renderTasks();}
@@ -361,7 +376,7 @@ export default {
     if (url.pathname === "/diagnostic" && request.method === "GET") {
       return new Response(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aster password check</title><main style="font:16px system-ui;max-width:420px;margin:15vh auto;padding:24px"><h2>Aster password check</h2><p>Enter the same password you use to unlock Aster. It is checked on the server and never displayed or saved by this page.</p><form id="f"><input id="p" type="password" autocomplete="off" required style="box-sizing:border-box;width:100%;padding:12px"><button style="margin-top:12px;padding:10px">Check password</button></form><p id="result"></p></main><script>document.getElementById("f").addEventListener("submit",async e=>{e.preventDefault();const p=document.getElementById("p");const result=document.getElementById("result");const password=p.value;p.value="";result.textContent="Checking...";try{const r=await fetch("/diagnostic",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password})});const d=await r.json();if(!d.matches){result.textContent="NO MATCH: the password entered differs from the deployed secret.";return;}result.textContent="Password matches. Testing Aster's actual login request...";const h=await fetch("/history",{headers:{"Authorization":"Bearer "+password,"Cache-Control":"no-store"}});const body=await h.json().catch(()=>({}));result.textContent=h.status===200?"MATCH + LOGIN API ACCEPTED (HTTP 200). The issue is in the page's login flow.":"MATCH, BUT LOGIN API RETURNED HTTP "+h.status+": "+(body.error||"No error details.");}catch{result.textContent="Check failed. Try again.";}});</script>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
-    if (!["/chat", "/history", "/memory", "/briefing", "/tasks"].includes(url.pathname)) return new Response("Not found", { status: 404 });
+    if (!["/chat", "/history", "/memory", "/briefing", "/tasks", "/tasks/plan"].includes(url.pathname)) return new Response("Not found", { status: 404 });
     if (!env.GROQ_API_KEY || !env.ASTER_ACCESS_PASSWORD || !env.ASTER_MEMORY) {
       const missing = [!env.GROQ_API_KEY && "GROQ_API_KEY", !env.ASTER_ACCESS_PASSWORD && "ASTER_ACCESS_PASSWORD", !env.ASTER_MEMORY && "ASTER_MEMORY KV binding"].filter(Boolean);
       return Response.json({ error: "Aster is not fully configured: " + missing.join(", ") + " missing." }, { status: 503 });
@@ -383,6 +398,39 @@ export default {
         return Response.json({ error: "Could not load the latest briefing." }, { status: 500 });
       }
     }
+    if (url.pathname === "/tasks/plan" && request.method === "POST") {
+      try {
+        const body = await request.json();
+        if (typeof body.id !== "string") return Response.json({ error: "Task ID is required." }, { status: 400 });
+        const tasks = await env.ASTER_MEMORY.get("tasks:main", "json") || [];
+        const task = tasks.find(item => item.id === body.id);
+        if (!task) return Response.json({ error: "Task not found." }, { status: 404 });
+        const profile = await env.ASTER_MEMORY.get("profile:main") || "";
+        const response = await fetch(GROQ_URL, {
+          method: "POST",
+          headers: { "Authorization": "Bearer " + env.GROQ_API_KEY, "Content-Type": "application/json", "User-Agent": "AsterPersonalAgent/0.7" },
+          body: JSON.stringify({
+            model: MODEL,
+            messages: [
+              { role: "system", content: "You are Aster, a careful task planner. Turn the user's task into 3 to 7 concrete, ordered, achievable steps. Be practical and concise. Do not claim to perform actions. Do not create steps involving spending money, sending messages, deleting data, making purchases, or other consequential external actions without explicit user approval. Return ONLY valid JSON: {\"steps\":[{\"text\":\"...\"}]}." },
+              { role: "user", content: "Task: " + task.text + (profile ? "\nRelevant user context: " + profile : "") }
+            ],
+            temperature: 0.2,
+            max_tokens: 500
+          })
+        });
+        if (response.status === 429) return Response.json({ error: "Aster's AI usage limit has been reached. Try planning again later." }, { status: 429 });
+        if (!response.ok) return Response.json({ error: "Aster could not create the plan (HTTP " + response.status + ")." }, { status: 502 });
+        const data = await response.json();
+        const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content || "";
+        let parsed;
+        try { parsed = JSON.parse(content.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim()); } catch { return Response.json({ error: "Aster returned a plan that could not be read. Try again." }, { status: 502 }); }
+        if (!Array.isArray(parsed.steps) || parsed.steps.length < 1 || parsed.steps.length > 7 || parsed.steps.some(step => !step || typeof step.text !== "string" || !step.text.trim())) return Response.json({ error: "Aster's plan was incomplete. Try again." }, { status: 502 });
+        task.steps = parsed.steps.map(step => ({ text: step.text.trim().slice(0, 240), done: false }));
+        await env.ASTER_MEMORY.put("tasks:main", JSON.stringify(tasks));
+        return Response.json({ ok: true, tasks });
+      } catch { return Response.json({ error: "Could not create or save the task plan." }, { status: 500 }); }
+    }
     if (url.pathname === "/tasks") {
       try {
         const tasks = await env.ASTER_MEMORY.get("tasks:main", "json") || [];
@@ -401,8 +449,10 @@ export default {
             if (request.method === "DELETE") next = next.filter(task => task.id !== body.id);
             else {
               const task = next.find(item => item.id === body.id);
-              if (!task || typeof body.done !== "boolean") return Response.json({ error: "Task or completion value not found." }, { status: 404 });
-              task.done = body.done;
+              if (!task) return Response.json({ error: "Task not found." }, { status: 404 });
+              if (Number.isInteger(body.stepIndex) && typeof body.stepDone === "boolean" && Array.isArray(task.steps) && task.steps[body.stepIndex]) task.steps[body.stepIndex].done = body.stepDone;
+              else if (typeof body.done === "boolean") task.done = body.done;
+              else return Response.json({ error: "A valid task or step update is required." }, { status: 400 });
             }
           }
           await env.ASTER_MEMORY.put("tasks:main", JSON.stringify(next));
