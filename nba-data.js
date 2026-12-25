@@ -1,0 +1,83 @@
+const TEAM_ALIASES = { GSW: "GS", NO: "NOP", NOP: "NOP", SA: "SAS", NY: "NYK", UTAH: "UTA", PHX: "PHX", BKN: "BKN" };
+
+export function normalizeTeam(value) {
+  const key = String(value || "").trim().toUpperCase().replace(/[^A-Z]/g, "");
+  return TEAM_ALIASES[key] || key;
+}
+
+export function normalizePlayerName(value) {
+  return String(value || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+export function easternDate(value) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit"
+  }).formatToParts(new Date(value));
+  const get = type => parts.find(part => part.type === type)?.value || "";
+  return get("year") + "-" + get("month") + "-" + get("day");
+}
+
+export function parseCandidateJson(text) {
+  const source = String(text || "");
+  const marker = source.match(/CANDIDATES_JSON\s*:\s*/i);
+  if (!marker) return [];
+  const tail = source.slice(marker.index + marker[0].length);
+  const start = tail.indexOf("{");
+  if (start < 0) return [];
+  let depth = 0, quoted = false, escaped = false, end = -1;
+  for (let i = start; i < tail.length; i++) {
+    const ch = tail[i];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') quoted = false;
+      continue;
+    }
+    if (ch === '"') quoted = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}" && --depth === 0) { end = i + 1; break; }
+  }
+  if (end < 0) return [];
+  try {
+    const parsed = JSON.parse(tail.slice(start, end));
+    return Array.isArray(parsed?.candidates) ? parsed.candidates.slice(0, 20) : [];
+  } catch { return []; }
+}
+
+export function validateCandidateAgainstSchedule(candidate, schedule, nowMs = Date.now()) {
+  const name = String(candidate?.fullName || "").trim();
+  const team = normalizeTeam(candidate?.team);
+  const opponent = normalizeTeam(candidate?.opponent);
+  if (!name || !team || !opponent || team === opponent) return { ok: false, reason: "missing or invalid player/team/opponent fields" };
+  const game = (Array.isArray(schedule) ? schedule : []).find(item => {
+    const pair = [normalizeTeam(item.away), normalizeTeam(item.home)];
+    return pair.includes(team) && pair.includes(opponent);
+  });
+  if (!game) return { ok: false, reason: "candidate matchup is not on the authoritative schedule" };
+  if (game.status !== "upcoming") return { ok: false, reason: "game is not marked upcoming by the authoritative schedule" };
+  const tip = Date.parse(game.tipUtc || "");
+  if (!Number.isFinite(tip) || tip <= nowMs) return { ok: false, reason: "game tip is not strictly in the future" };
+  const scheduledDate = easternDate(game.tipUtc);
+  if (String(candidate.gameDate || "") !== scheduledDate) return { ok: false, reason: "candidate date does not match the scheduled Eastern date" };
+  if (!String(candidate.propCategory || "").trim()) return { ok: false, reason: "prop category is missing" };
+  return { ok: true, game, team, opponent };
+}
+
+export function rosterContainsPlayer(roster, fullName) {
+  const target = normalizePlayerName(fullName);
+  if (!target || !Array.isArray(roster)) return false;
+  const names = [];
+  const visit = value => {
+    if (!value || typeof value !== "object") return;
+    if (Array.isArray(value)) { for (const item of value) visit(item); return; }
+    for (const key of ["fullName", "displayName", "name"]) {
+      if (typeof value[key] === "string") names.push(value[key]);
+    }
+    for (const [key, child] of Object.entries(value)) {
+      if (key !== "links" && child && typeof child === "object") visit(child);
+    }
+  };
+  visit(roster);
+  return names.some(name => normalizePlayerName(name) === target);
+}
