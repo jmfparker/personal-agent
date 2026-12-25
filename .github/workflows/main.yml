@@ -28,6 +28,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Check chat worker syntax
+        run: node --check worker.js
+
       - name: Run Aster
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
