@@ -200,7 +200,10 @@ $("briefing").addEventListener("click",async()=>{
     if(!d.briefing){const el=document.createElement("div");el.className="msg assistant";el.textContent="No daily briefing yet. Aster's first scheduled run will appear here after the next daily trigger.";$("messages").appendChild(el);}
     else{
       const el=document.createElement("div");el.className="msg assistant";
-      const heading=document.createElement("strong");heading.textContent="Daily AI briefing · "+new Date(d.briefing.createdAt).toLocaleString();el.appendChild(heading);el.appendChild(document.createTextNode("\\n\\n"+d.briefing.content));$("messages").appendChild(el);
+      const heading=document.createElement("strong");heading.textContent="Daily AI briefing · "+new Date(d.briefing.createdAt).toLocaleString();el.appendChild(heading);el.appendChild(document.createTextNode("\\n\\n"));
+      const re=/\\[([^\\]]+)\\]\\((https?:\\/\\/[^\\s)]+)\\)/g;let last=0,match;
+      while((match=re.exec(d.briefing.content))){el.appendChild(document.createTextNode(d.briefing.content.slice(last,match.index)));const a=document.createElement("a");a.textContent=match[1];a.href=match[2];a.target="_blank";a.rel="noopener noreferrer";a.style.color="#a9c7ff";a.style.textDecoration="underline";el.appendChild(a);last=re.lastIndex;}
+      el.appendChild(document.createTextNode(d.briefing.content.slice(last)));$("messages").appendChild(el);
     }
     $("status").textContent="Ready";
   }catch(e){$("status").textContent=e.message;}
