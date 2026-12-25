@@ -142,6 +142,14 @@ textarea:focus{border-color:#8798b8}#send{background:#e8eaf0;color:#17181b;borde
 .loginbox button{width:100%;background:#e8eaf0;color:#17181b;font-weight:650;padding:13px}
 #error{color:#ff9b9b;font-size:13px;min-height:20px}
 footer{font-size:11px;color:#777e89;text-align:center;padding:0 8px 8px}
+#memoryPanel{display:none;position:fixed;inset:0;z-index:20;background:#000b;align-items:center;justify-content:center;padding:18px}
+.memorybox{width:100%;max-width:620px;max-height:90vh;overflow:auto;background:#202229;border:1px solid #41444d;border-radius:18px;padding:20px;box-shadow:0 18px 60px #0009}
+.memorybox h2{margin:0 0 6px;font-size:21px}.memorybox p{color:#aeb3bd;font-size:13px;line-height:1.5}
+#memoryText{width:100%;min-height:300px;max-height:52vh;resize:vertical;border-radius:12px;border:1px solid #41444d;background:#15171c;color:#f5f5f5;padding:13px;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.memoryActions{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;margin-top:12px}
+.memoryActions .right{display:flex;gap:8px;margin-left:auto}
+#deleteMemory{border-color:#854b4b;color:#ffb4b4}
+#memoryStatus{min-height:18px;color:#b9c7df;font-size:12px;margin-top:8px}
 @media(min-width:600px){main{padding:22px}.msg{max-width:78%}}
 </style>
 </head>
@@ -150,6 +158,17 @@ footer{font-size:11px;color:#777e89;text-align:center;padding:0 8px 8px}
 <main><div id="messages"><div id="intro">I'm Aster.<br>What would you like to work on?</div></div>
 <form id="form"><textarea id="input" rows="1" placeholder="Message Aster..." aria-label="Message Aster"></textarea><button id="send" type="submit">Send</button></form>
 <footer>Your conversation is saved privately so it follows you between sessions.</footer></main>
+<div id="memoryPanel" role="dialog" aria-modal="true" aria-labelledby="memoryTitle">
+<div class="memorybox">
+<h2 id="memoryTitle">Aster's long-term memory</h2>
+<p>Edit the text below to correct or remove individual details. Changes affect future conversations, not the saved chat transcript.</p>
+<textarea id="memoryText" spellcheck="true" placeholder="Aster has not saved anything yet."></textarea>
+<div id="memoryStatus"></div>
+<div class="memoryActions">
+<button id="deleteMemory" type="button">Delete all memory</button>
+<div class="right"><button id="cancelMemory" type="button">Cancel</button><button id="saveMemory" type="button">Save changes</button></div>
+</div>
+</div></div>
 <div id="login"><div class="loginbox"><h1>Talk to Aster</h1><p>Enter your private access password to open your chat.</p><form id="loginform"><input id="password" type="password" autocomplete="current-password" placeholder="Access password" required><button type="submit">Unlock Aster</button></form><div id="error"></div><p class="hint">Your password is kept only for this browser session.</p></div></div>
 <script>
 (function(){
@@ -170,7 +189,13 @@ $("messages").scrollTop=$("messages").scrollHeight;
 async function unlock(value){token=value;sessionStorage.setItem("aster_access",token);$("login").style.display="none";$("status").textContent="Loading saved conversation...";await loadHistory();}
 if(token){$("login").style.display="none";loadHistory();}
 $("loginform").addEventListener("submit",e=>{e.preventDefault();unlock($("password").value);$("password").value="";});
-$("memory").addEventListener("click",async()=>{try{const r=await fetch("/memory",{headers:{"Authorization":"Bearer "+token}});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load memory.");const choice=prompt("Aster's long-term memory (edit the text and press OK to save; Cancel leaves it unchanged):",d.memory||"");if(choice!==null){const saved=await fetch("/memory",{method:"PUT",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({memory:choice})});const result=await saved.json();if(!saved.ok)throw new Error(result.error||"Could not save memory.");$("status").textContent="Long-term memory saved";}}catch(e){$("status").textContent=e.message;}});
+async function openMemory(){try{$("memoryStatus").textContent="Loading memory...";const r=await fetch("/memory",{headers:{"Authorization":"Bearer "+token}});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load memory.");$("memoryText").value=d.memory||"";$("memoryStatus").textContent=d.memory?"Loaded. Edit any detail you want to change or remove.":"No long-term memory saved yet.";$("memoryPanel").style.display="flex";$("memoryText").focus();}catch(e){$("status").textContent=e.message;}}
+async function saveMemory(){try{$("saveMemory").disabled=true;$("memoryStatus").textContent="Saving...";const r=await fetch("/memory",{method:"PUT",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({memory:$("memoryText").value})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not save memory.");$("memoryText").value=d.memory||"";$("memoryStatus").textContent="Saved successfully.";$("status").textContent="Long-term memory updated";}catch(e){$("memoryStatus").textContent=e.message;}finally{$("saveMemory").disabled=false;}}
+$("memory").addEventListener("click",openMemory);
+$("saveMemory").addEventListener("click",saveMemory);
+$("cancelMemory").addEventListener("click",()=>$("memoryPanel").style.display="none");
+$("memoryPanel").addEventListener("click",e=>{if(e.target===$("memoryPanel"))$("memoryPanel").style.display="none";});
+$("deleteMemory").addEventListener("click",async()=>{if(!confirm("Permanently delete all of Aster's long-term memory? This does not delete your chat history."))return;try{const r=await fetch("/memory",{method:"DELETE",headers:{"Authorization":"Bearer "+token}});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not delete memory.");$("memoryText").value="";$("memoryStatus").textContent="All long-term memory deleted.";$("status").textContent="Long-term memory cleared";}catch(e){$("memoryStatus").textContent=e.message;}});
 $("clear").addEventListener("click",async()=>{if(confirm("Delete Aster's saved conversation permanently?")){try{const r=await fetch("/history",{method:"DELETE",headers:{"Authorization":"Bearer "+token}});if(!r.ok)throw new Error("Could not clear saved history.");history=[];save();draw();$("status").textContent="Saved conversation cleared";}catch(e){$("status").textContent=e.message;}}});
 $("form").addEventListener("submit",async e=>{
 e.preventDefault();const value=$("input").value.trim();if(!value||$("send").disabled)return;
