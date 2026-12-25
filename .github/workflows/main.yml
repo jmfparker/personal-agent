@@ -39,8 +39,8 @@ jobs:
         run: node --check app-builder.js
       - name: Check Dev Tools syntax
         run: node --check devtools.js
-      - name: Run resilience and cache tests
-        run: node --test runtime.test.js
+      - name: Run resilience, cache, and NBA data validation tests
+        run: node --test runtime.test.js nba-data.test.js
 
       - name: Run Aster
         if: github.event_name == 'workflow_dispatch'
