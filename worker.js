@@ -277,8 +277,9 @@ export default {
       return Response.json({ error: "Aster is not fully configured: " + missing.join(", ") + " missing." }, { status: 503 });
     }
     const auth = request.headers.get("Authorization") || "";
-    const supplied = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-    if (supplied.length !== env.ASTER_ACCESS_PASSWORD.length || supplied !== env.ASTER_ACCESS_PASSWORD) {
+    const supplied = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+    const expectedPassword = env.ASTER_ACCESS_PASSWORD.trim();
+    if (supplied.length !== expectedPassword.length || supplied !== expectedPassword) {
       return Response.json({ error: "Access password not accepted." }, { status: 401 });
     }
     if (url.pathname === "/briefing" && request.method === "GET") {
