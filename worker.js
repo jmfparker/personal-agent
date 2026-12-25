@@ -491,7 +491,7 @@ export default {
       const runKey = "ops:auto-work:" + scheduledAt.toISOString().slice(0, 16);
       if (await env.ASTER_MEMORY.get(runKey)) return;
       await env.ASTER_MEMORY.put(runKey, scheduledAt.toISOString(), { expirationTtl: 7200 });
-      await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ status: "running", startedAt: scheduledAt.toISOString() }), { expirationTtl: 259200 });
+      await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ status: "running", startedAt: scheduledAt.toISOString(), pendingAutoTasks: pendingAutoTasks.length, taskId: null }), { expirationTtl: 259200 });
       // Generate the NBA pick once daily; opted-in task work runs every minute.
       if (scheduledAt.getUTCHours() === 15 && scheduledAt.getUTCMinutes() === 0) {
         const messages = [
@@ -546,6 +546,7 @@ export default {
         eligible.sort((a,b) => String(a.lastAutoRunAt || a.createdAt || "").localeCompare(String(b.lastAutoRunAt || b.createdAt || "")));
         const task = eligible[0];
         if (task) {
+          await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ status: "working", startedAt: scheduledAt.toISOString(), taskId: task.id, taskText: task.text, pendingAutoTasks: eligible.length }), { expirationTtl: 259200 });
           await env.ASTER_MEMORY.put(hourKey, String(hourRuns + 1), { expirationTtl: 60 * 60 * 3 });
           await env.ASTER_MEMORY.put(dayKey, String(dayRuns + 1), { expirationTtl: 60 * 60 * 48 });
           await appendActivity(env, { type: "work_started", taskId: task.id, taskText: task.text, summary: "Started an automatic work pass." });
@@ -575,7 +576,9 @@ export default {
               settingsNow.cooldownUntil = new Date(Date.now() + (hardQuota ? 6 * 60 * 60 * 1000 : cooldownMs)).toISOString();
               await env.ASTER_MEMORY.put("ops:settings", JSON.stringify(settingsNow));
             }
-            await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "error", taskId: task.id, taskText: task.text, message: "Scheduled task work could not complete (HTTP " + response.status + ").", createdAt: new Date().toISOString() }));
+            const failure = "Scheduled task work could not complete (HTTP " + response.status + ").";
+            await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "error", taskId: task.id, taskText: task.text, message: failure, createdAt: new Date().toISOString() }), { expirationTtl: 259200 });
+            await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ status: "error", taskId: task.id, taskText: task.text, message: failure, finishedAt: new Date().toISOString() }), { expirationTtl: 259200);
             await appendActivity(env, { type: "work_failed", taskId: task.id, taskText: task.text, summary: "Automatic work failed with HTTP " + response.status + "." });
           } else {
             const data = await response.json();
@@ -595,18 +598,28 @@ export default {
                 const nextAction = latest.lastRun.match(/NEXT ACTION\s*[:—-]?\s*([^\n]+)/i);
                 if (nextAction) latest.nextAction = nextAction[1].trim().slice(0,500);
                 await env.ASTER_MEMORY.put("tasks:main", JSON.stringify(current));
-                await appendActivity(env, { type: blocked ? "task_blocked" : "work_completed", taskId: latest.id, taskText: latest.text, summary: blocked ? "Work blocked; auto-work paused for this task." : "Automatic work pass completed and saved for review.", nextAction: latest.nextAction || null });
+                await appendActivity(env, { type: blocked ? "task_blocked" : "work_completed", taskId: latest.id, taskText: latest.text, summary: blocked ? "Work blocked; auto-work paused for this task." : "Work pass saved; " + progress.completedCount + " step(s) completed, " + latest.steps.filter(step => !step.done).length + " remaining.", nextAction: latest.nextAction || null });
+                await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: blocked ? "blocked" : "success", taskId: task.id, taskText: task.text, completedSteps: progress.completedCount, remainingSteps: latest.steps.filter(step => !step.done).length, createdAt: new Date().toISOString() }), { expirationTtl: 259200 });
+                await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ status: blocked ? "blocked" : "success", taskId: task.id, taskText: task.text, completedSteps: progress.completedCount, remainingSteps: latest.steps.filter(step => !step.done).length, finishedAt: new Date().toISOString() }), { expirationTtl: 259200 });
               }
               await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "success", taskId: task.id, taskText: task.text, createdAt: new Date().toISOString() }));
             } else {
-              await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "error", taskId: task.id, taskText: task.text, message: "Scheduled worker returned no usable report.", createdAt: new Date().toISOString() }));
+              const failure = "The AI returned no text report (it may have returned only a tool call).";
+              await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "error", taskId: task.id, taskText: task.text, message: failure, createdAt: new Date().toISOString() }), { expirationTtl: 259200 });
+              await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ status: "error", taskId: task.id, taskText: task.text, message: failure, finishedAt: new Date().toISOString() }), { expirationTtl: 259200 });
+              await appendActivity(env, { type: "work_failed", taskId: task.id, taskText: task.text, summary: failure });
             }
           }
         } else {
-          await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "idle", message: "No opted-in tasks with unfinished planned steps.", createdAt: new Date().toISOString() }));
+          const idle = { status: "idle", message: "No opted-in tasks with unfinished planned steps.", createdAt: new Date().toISOString() };
+          await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify(idle), { expirationTtl: 259200 });
+          await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ ...idle, finishedAt: new Date().toISOString(), pendingAutoTasks: 0 }), { expirationTtl: 259200 });
         }
-      } catch {
-        await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "error", message: "Scheduled task processing failed.", createdAt: new Date().toISOString() }));
+      } catch (error) {
+        const failure = "Scheduled task processing failed: " + String(error?.message || error).slice(0,300);
+        await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "error", message: failure, createdAt: new Date().toISOString() }), { expirationTtl: 259200 });
+        await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ status: "error", message: failure, finishedAt: new Date().toISOString() }), { expirationTtl: 259200 });
+        await appendActivity(env, { type: "work_failed", summary: failure });
       }
       }
       // Daily performance report uses saved counters and task outcomes; it costs no AI tokens.
@@ -864,7 +877,13 @@ export default {
             else {
               const task = next.find(item => item.id === body.id);
               if (!task) return Response.json({ error: "Task not found." }, { status: 404 });
-              if (Number.isInteger(body.stepIndex) && typeof body.stepDone === "boolean" && Array.isArray(task.steps) && task.steps[body.stepIndex]) task.steps[body.stepIndex].done = body.stepDone;
+              if (Number.isInteger(body.stepIndex) && typeof body.stepDone === "boolean" && Array.isArray(task.steps) && task.steps[body.stepIndex]) {
+                task.steps[body.stepIndex].done = body.stepDone;
+                const allDone = task.steps.length > 0 && task.steps.every(step => step.done);
+                task.done = allDone;
+                if (allDone) { task.autoRun = false; task.status = "completed"; task.nextAction = null; }
+                else if (!body.stepDone && task.status === "completed") task.status = "in_progress";
+              }
               else if (typeof body.autoRun === "boolean") {
                 if (body.autoRun && (!Array.isArray(task.steps) || !task.steps.some(step => !step.done))) return Response.json({ error: "Plan the task and leave at least one step unfinished before enabling daily work." }, { status: 400 });
                 task.autoRun = body.autoRun;
