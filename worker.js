@@ -335,6 +335,7 @@ function renderTasks(){
   const autoBox=document.createElement("input");autoBox.type="checkbox";autoBox.checked=!!task.autoRun;autoBox.disabled=!!task.done||!Array.isArray(task.steps)||!task.steps.some(step=>!step.done);autoBox.addEventListener("change",()=>updateTask(task.id,{autoRun:autoBox.checked}));
   const autoText=document.createElement("span");autoText.textContent="Auto-work every minute · Aster works on one opted-in task per minute";
   autoLine.append(autoBox,autoText);card.appendChild(autoLine);
+  if(task.lastAutoRunAt||task.status){const meta=document.createElement("div");meta.className="task-output";meta.textContent=(task.status?("Status: "+task.status):"")+(task.lastAutoRunAt?(" · Last auto-work: "+new Date(task.lastAutoRunAt).toLocaleString()):"");card.appendChild(meta);}
   if(task.status==="blocked"||task.nextAction){const note=document.createElement("div");note.className="task-output";note.textContent=task.status==="blocked"?"Blocked: "+(task.blockedReason||"Needs your input or approval."):"Next: "+task.nextAction;card.appendChild(note);}
   if(task.lastRun){const output=document.createElement("div");output.className="task-output";const heading=document.createElement("strong");heading.textContent="Aster's latest work · "+new Date(task.lastRunAt||Date.now()).toLocaleString();output.appendChild(heading);output.appendChild(document.createTextNode("\n"+task.lastRun));card.appendChild(output);}
   if(Array.isArray(task.steps)&&task.steps.length){
@@ -371,8 +372,9 @@ async function deleteTask(id){
  try{const r=await fetch("/tasks",{method:"DELETE",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({id})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not delete task.");taskItems=d.tasks;renderTasks();}
  catch(e){$("taskStatus").textContent=e.message;}
 }
-$("tasks").addEventListener("click",async()=>{$("tasksPanel").style.display="flex";await loadTasks();});
-$("closeTasks").addEventListener("click",()=> $("tasksPanel").style.display="none");
+let taskRefreshTimer=null;
+$("tasks").addEventListener("click",async()=>{$("tasksPanel").style.display="flex";await loadTasks();if(taskRefreshTimer)clearInterval(taskRefreshTimer);taskRefreshTimer=setInterval(()=>{if($("tasksPanel").style.display==="flex")loadTasks();},20000);});
+$("closeTasks").addEventListener("click",()=>{$("tasksPanel").style.display="none";if(taskRefreshTimer){clearInterval(taskRefreshTimer);taskRefreshTimer=null;}});
 $("tasksPanel").addEventListener("click",e=>{if(e.target===$("tasksPanel"))$("tasksPanel").style.display="none";});
 $("taskForm").addEventListener("submit",async e=>{e.preventDefault();const value=$("taskInput").value.trim();if(!value)return;$("taskInput").value="";try{await addTask(value);}catch(err){$("taskStatus").textContent=err.message;}});
 async function openMemory(){try{$("memoryStatus").textContent="Loading memory...";const r=await fetch("/memory",{headers:{"Authorization":"Bearer "+token}});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load memory.");$("memoryText").value=d.memory||"";$("memoryStatus").textContent=d.memory?"Loaded. Edit any detail you want to change or remove.":"No long-term memory saved yet.";$("memoryPanel").style.display="flex";$("memoryText").focus();}catch(e){$("status").textContent=e.message;}}
@@ -536,6 +538,7 @@ export default {
         dayRuns >= agentSettings.maxRunsPerDay ? "daily_run_limit" :
         (dailyUsage.totalTokens || 0) >= agentSettings.dailyTokenBudget ? "daily_token_budget" : null;
       if (pauseReason) {
+        await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ status: "paused", reason: pauseReason, pendingAutoTasks: pendingAutoTasks.length, finishedAt: new Date().toISOString() }), { expirationTtl: 259200 });
         const priorAutoStatus = await env.ASTER_MEMORY.get("tasks:auto-run-status", "json");
         await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "paused", reason: pauseReason, message: "Automatic work is paused by a safety control: " + pauseReason + ".", createdAt: new Date().toISOString() }));
         if (priorAutoStatus?.reason !== pauseReason) await appendActivity(env, { type: "safety", summary: "Auto-work paused: " + pauseReason + "." });
@@ -724,17 +727,17 @@ export default {
     }
     if (url.pathname === "/health" && request.method === "GET") {
       try {
-        const [metrics, heartbeat, scheduledStatus, tasks, pickStatus] = await Promise.all([
+        const [metrics, heartbeat, scheduledStatus, tasks, pickStatus, autoRunStatus] = await Promise.all([
           readOperationalMetrics(env), env.ASTER_MEMORY.get("ops:heartbeat", "json"),
           env.ASTER_MEMORY.get("ops:scheduled-status", "json"), env.ASTER_MEMORY.get("tasks:main", "json"),
-          env.ASTER_MEMORY.get("nba-pick:status", "json")
+          env.ASTER_MEMORY.get("nba-pick:status", "json"), env.ASTER_MEMORY.get("tasks:auto-run-status", "json")
         ]);
         const now = Date.now();
         const age = heartbeat?.at ? Math.max(0, now - Date.parse(heartbeat.at)) : null;
         const pending = (tasks || []).filter(t => t.autoRun === true && !t.done && Array.isArray(t.steps) && t.steps.some(s => !s.done)).length;
         const stale = age === null || age > 180000;
         const status = stale ? "degraded" : (metrics.metrics.errors > 0 || metrics.metrics.rateLimits > 0 || scheduledStatus?.status === "error" ? "warning" : "healthy");
-        return Response.json({ status, checkedAt: new Date(now).toISOString(), heartbeat: { lastSeenAt: heartbeat?.at || null, ageSeconds: age === null ? null : Math.round(age / 1000), stale }, scheduled: scheduledStatus || null, pendingAutoTasks: pending, nbaPick: pickStatus || null, usage: metrics.metrics }, { headers: { "cache-control": "no-store" } });
+        return Response.json({ status, checkedAt: new Date(now).toISOString(), heartbeat: { lastSeenAt: heartbeat?.at || null, ageSeconds: age === null ? null : Math.round(age / 1000), stale }, scheduled: scheduledStatus || null, autoRun: autoRunStatus || null, pendingAutoTasks: pending, nbaPick: pickStatus || null, usage: metrics.metrics }, { headers: { "cache-control": "no-store" } });
       } catch { return Response.json({ error: "Could not complete Aster's health check." }, { status: 500 }); }
     }
     if (url.pathname === "/report" && request.method === "GET") {
