@@ -1,5 +1,6 @@
 import { groqRequest, cachedJson, readOperationalMetrics } from "./runtime.js";
 import { handleStudio } from "./app-builder.js";
+import { handleDevTools, handlePythonCallback } from "./devtools.js";
 const MODEL = "openai/gpt-oss-20b";
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const DEFAULT_AGENT_SETTINGS = { autoWorkEnabled: true, maxRunsPerHour: 60, maxRunsPerDay: 60, dailyTokenBudget: 10000000, cooldownUntil: null };
@@ -749,6 +750,7 @@ export default {
   },
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/dev/python/result" && request.method === "POST") return handlePythonCallback(request, env);
     if (request.method === "GET" && url.pathname === "/") {
       return new Response(PAGE, { headers: {
         "content-type": "text/html; charset=utf-8",
@@ -771,7 +773,7 @@ export default {
     if (url.pathname === "/diagnostic" && request.method === "GET") {
       return new Response(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aster password check</title><main style="font:16px system-ui;max-width:420px;margin:15vh auto;padding:24px"><h2>Aster password check</h2><p>Enter the same password you use to unlock Aster. It is checked on the server and never displayed or saved by this page.</p><form id="f"><input id="p" type="password" autocomplete="off" required style="box-sizing:border-box;width:100%;padding:12px"><button style="margin-top:12px;padding:10px">Check password</button></form><p id="result"></p></main><script>document.getElementById("f").addEventListener("submit",async e=>{e.preventDefault();const p=document.getElementById("p");const result=document.getElementById("result");const password=p.value;p.value="";result.textContent="Checking...";try{const r=await fetch("/diagnostic",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password})});const d=await r.json();if(!d.matches){result.textContent="NO MATCH: the password entered differs from the deployed secret.";return;}result.textContent="Password matches. Testing Aster's actual login request...";const h=await fetch("/history",{headers:{"Authorization":"Bearer "+password,"Cache-Control":"no-store"}});const body=await h.json().catch(()=>({}));result.textContent=h.status===200?"MATCH + LOGIN API ACCEPTED (HTTP 200). The issue is in the page's login flow.":"MATCH, BUT LOGIN API RETURNED HTTP "+h.status+": "+(body.error||"No error details.");}catch{result.textContent="Check failed. Try again.";}});</script>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
-    if (!["/chat", "/history", "/memory", "/briefing", "/tasks", "/tasks/plan", "/tasks/run", "/metrics", "/health", "/report", "/settings", "/activity", "/studio"].includes(url.pathname) && !url.pathname.startsWith("/studio/")) return new Response("Not found", { status: 404 });
+    if (!["/chat", "/history", "/memory", "/briefing", "/tasks", "/tasks/plan", "/tasks/run", "/metrics", "/health", "/report", "/settings", "/activity", "/studio", "/dev"].includes(url.pathname) && !url.pathname.startsWith("/studio/") && !url.pathname.startsWith("/dev/")) return new Response("Not found", { status: 404 });
     if (!env.GROQ_API_KEY || !env.ASTER_ACCESS_PASSWORD || !env.ASTER_MEMORY) {
       const missing = [!env.GROQ_API_KEY && "GROQ_API_KEY", !env.ASTER_ACCESS_PASSWORD && "ASTER_ACCESS_PASSWORD", !env.ASTER_MEMORY && "ASTER_MEMORY KV binding"].filter(Boolean);
       return Response.json({ error: "Aster is not fully configured: " + missing.join(", ") + " missing." }, { status: 503 });
@@ -782,6 +784,7 @@ export default {
     if (supplied.length !== expectedPassword.length || supplied !== expectedPassword) {
       return Response.json({ error: "Access password not accepted." }, { status: 401 });
     }
+    if (url.pathname === "/dev" || url.pathname.startsWith("/dev/")) return handleDevTools(request, env, url);
     if (url.pathname === "/studio" || url.pathname.startsWith("/studio/")) return handleStudio(request, env, url);
     if (url.pathname === "/settings" && request.method === "GET") {
       try { return Response.json({ settings: await readAgentSettings(env) }, { headers: { "cache-control": "no-store" } }); }
