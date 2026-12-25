@@ -45,7 +45,7 @@ async function recordMetric(env, event) {
   }
 }
 
-export async function groqRequest(env, payload, options = {}) {
+export async function groqRequest(env, requestInit, options = {}) {
   const fetcher = options.fetchImpl || fetch;
   const wait = options.sleepImpl || sleep;
   const attempts = options.maxAttempts || MAX_ATTEMPTS;
@@ -54,15 +54,11 @@ export async function groqRequest(env, payload, options = {}) {
   for (let attempt = 0; attempt < attempts; attempt++) {
     const started = Date.now();
     try {
-      const response = await fetcher(GROQ_URL, {
-        method: "POST",
-        headers: {
-          "Authorization": "Bearer " + env.GROQ_API_KEY,
-          "Content-Type": "application/json",
-          "User-Agent": "AsterPersonalAgent/1.0"
-        },
-        body: JSON.stringify(payload)
-      });
+      const headers = new Headers(requestInit.headers || {});
+      headers.set("Authorization", "Bearer " + env.GROQ_API_KEY);
+      if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+      if (!headers.has("User-Agent")) headers.set("User-Agent", "AsterPersonalAgent/1.0");
+      const response = await fetcher(GROQ_URL, { ...requestInit, method: "POST", headers });
       const latencyMs = Date.now() - started;
       const transient = [408, 409, 425, 429, 500, 502, 503, 504].includes(response.status);
       if (response.ok || !transient || attempt === attempts - 1) {
