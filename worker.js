@@ -165,6 +165,25 @@ footer{font-size:11px;color:#718394;text-align:center;padding:2px 8px 10px}
 #memoryStatus,#taskStatus{min-height:18px;color:#a8d8cd;font-size:12px;margin-top:8px}
 #systemText{background:#0c1720!important;border:1px solid #304554!important;border-radius:13px!important;color:#c4d4de}
 a{color:#a8d9d0!important}
+/* Task cards: keep titles on their own line and controls neatly grouped. */
+#taskList{display:flex;flex-direction:column;gap:12px!important}
+.task-card{display:flex;flex-direction:column;gap:11px;padding:14px 15px;border:1px solid #304653;border-radius:15px;background:linear-gradient(145deg,#172832,#12212b);min-width:0}
+.task-title-row{display:flex;align-items:flex-start;gap:10px;min-width:0}
+.task-title-row input,.task-auto input,.task-steps input{flex:0 0 auto;accent-color:#8ed8c5}
+.task-title{flex:1;min-width:0;overflow-wrap:anywhere;word-break:normal;line-height:1.45;font-weight:650;color:#e5f0f2}
+.task-title.done{color:#84959d;text-decoration:line-through}
+.task-actions{display:flex;gap:7px;flex-wrap:wrap;padding-left:27px}
+.task-actions button{padding:7px 11px;font-size:12px}
+.task-actions button:disabled{opacity:.35;cursor:not-allowed}
+.task-actions button:last-child{color:#e5a8a8;border-color:#654448}
+.task-auto{display:flex;align-items:flex-start;gap:8px;padding-left:27px;color:#a9c0c6;font-size:12px;line-height:1.45}
+.task-output{margin:0;padding:11px 13px;border-left:2px solid #6db6a6;background:#102820;border-radius:8px;color:#d8e9dd;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+.task-steps{display:flex;flex-direction:column;gap:9px;padding:10px 12px;border-left:2px solid #3c5962;background:#101e27;border-radius:8px}
+.task-step{display:flex;gap:9px;align-items:flex-start;font-size:13px;color:#cbdce0;line-height:1.45}
+#tasksTitle:after{content:"  🌴";font-size:18px}
+body:after{content:"🌴";position:fixed;right:14px;bottom:8px;z-index:0;pointer-events:none;font-size:clamp(58px,9vw,104px);opacity:.10;filter:saturate(.8);transform:rotate(-7deg)}
+@media(max-width:650px){body:after{right:-5px;bottom:48px;font-size:66px;opacity:.08}.task-card{padding:12px}.task-actions{padding-left:27px}.task-actions button{padding:8px 10px}}
+
 @media(max-width:650px){
  header{padding:10px 12px;display:block}
  .brandwrap{margin-bottom:10px}
@@ -276,23 +295,27 @@ function renderTasks(){
  const list=$("taskList");list.innerHTML="";
  if(!taskItems.length){const empty=document.createElement("p");empty.textContent="No tasks yet. Add one above.";empty.style.color="#aeb3bd";list.appendChild(empty);}
  taskItems.forEach(task=>{
-  const row=document.createElement("div");row.style.cssText="display:flex;align-items:center;gap:10px;padding:10px;border:1px solid #41444d;border-radius:12px";
-  const check=document.createElement("input");check.type="checkbox";check.checked=!!task.done;check.addEventListener("change",()=>updateTask(task.id,{done:check.checked}));
-  const label=document.createElement("span");label.textContent=task.text;label.style.cssText="flex:1;overflow-wrap:anywhere;"+(task.done?"text-decoration:line-through;color:#9298a2":"");
+  const card=document.createElement("section");card.className="task-card";
+  const titleRow=document.createElement("div");titleRow.className="task-title-row";
+  const check=document.createElement("input");check.type="checkbox";check.checked=!!task.done;check.setAttribute("aria-label","Mark task complete");check.addEventListener("change",()=>updateTask(task.id,{done:check.checked}));
+  const label=document.createElement("span");label.className="task-title"+(task.done?" done":"");label.textContent=task.text;
+  titleRow.append(check,label);card.appendChild(titleRow);
+  const actions=document.createElement("div");actions.className="task-actions";
   const plan=document.createElement("button");plan.type="button";plan.textContent=task.steps&&task.steps.length?"Re-plan":"Plan";plan.addEventListener("click",()=>planTask(task.id));
   const work=document.createElement("button");work.type="button";work.textContent="Work";work.disabled=!!task.done||!Array.isArray(task.steps)||!task.steps.some(step=>!step.done);work.addEventListener("click",()=>runTask(task.id));
   const del=document.createElement("button");del.type="button";del.textContent="Delete";del.addEventListener("click",()=>deleteTask(task.id));
-  row.append(check,label,plan,work,del);list.appendChild(row);
-  const autoLine=document.createElement("label");autoLine.style.cssText="display:flex;align-items:center;gap:8px;margin:0 0 8px 28px;font-size:13px;color:#b8c1ce";
+  actions.append(plan,work,del);card.appendChild(actions);
+  const autoLine=document.createElement("label");autoLine.className="task-auto";
   const autoBox=document.createElement("input");autoBox.type="checkbox";autoBox.checked=!!task.autoRun;autoBox.disabled=!!task.done||!Array.isArray(task.steps)||!task.steps.some(step=>!step.done);autoBox.addEventListener("change",()=>updateTask(task.id,{autoRun:autoBox.checked}));
-  const autoText=document.createElement("span");autoText.textContent="Auto-work every 6 hours (Aster checks this task at each scheduled run)";
-  autoLine.append(autoBox,autoText);list.appendChild(autoLine);
-  if(task.lastRun){const output=document.createElement("div");output.style.cssText="margin:0 0 8px 28px;padding:10px 12px;border-left:2px solid #3c9b68;background:#14251d;border-radius:8px;color:#d8e9dd;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere";const heading=document.createElement("strong");heading.textContent="Aster's latest work · "+new Date(task.lastRunAt||Date.now()).toLocaleString();output.appendChild(heading);output.appendChild(document.createTextNode("\\n"+task.lastRun));list.appendChild(output);}
+  const autoText=document.createElement("span");autoText.textContent="Auto-work every 6 hours · Aster checks this task during scheduled runs";
+  autoLine.append(autoBox,autoText);card.appendChild(autoLine);
+  if(task.lastRun){const output=document.createElement("div");output.className="task-output";const heading=document.createElement("strong");heading.textContent="Aster's latest work · "+new Date(task.lastRunAt||Date.now()).toLocaleString();output.appendChild(heading);output.appendChild(document.createTextNode("\n"+task.lastRun));card.appendChild(output);}
   if(Array.isArray(task.steps)&&task.steps.length){
-   const steps=document.createElement("div");steps.style.cssText="margin:0 0 8px 28px;padding:8px 12px;border-left:2px solid #596273;display:flex;flex-direction:column;gap:7px";
-   task.steps.forEach((step,index)=>{const line=document.createElement("label");line.style.cssText="display:flex;gap:8px;align-items:flex-start;font-size:13px;color:#cbd2df";const box=document.createElement("input");box.type="checkbox";box.checked=!!step.done;box.addEventListener("change",()=>updateTaskStep(task.id,index,box.checked));const text=document.createElement("span");text.textContent=step.text;line.append(box,text);steps.appendChild(line);});
-   list.appendChild(steps);
+   const steps=document.createElement("div");steps.className="task-steps";
+   task.steps.forEach((step,index)=>{const line=document.createElement("label");line.className="task-step";const box=document.createElement("input");box.type="checkbox";box.checked=!!step.done;box.addEventListener("change",()=>updateTaskStep(task.id,index,box.checked));const text=document.createElement("span");text.textContent=step.text;line.append(box,text);steps.appendChild(line);});
+   card.appendChild(steps);
   }
+  list.appendChild(card);
  });
  $("taskStatus").textContent=taskItems.filter(t=>!t.done).length+" active · "+taskItems.filter(t=>t.done).length+" completed";
 }
