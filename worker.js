@@ -1136,34 +1136,38 @@ export default {
       const finalMessages = context.slice(-12);
       await env.ASTER_MEMORY.put(memoryKey, JSON.stringify(finalMessages));
 
-      // Reduce token use: refresh long-term memory every fourth user exchange,
-      // or immediately when the user explicitly asks to remember/save/forget something.
-      // The existing profile remains available on every turn.
+      // Learn immediately from clear feedback/corrections, and periodically review ordinary conversation.
+      // This avoids spending an extra model call on every casual message.
       const explicitMemoryRequest = /\b(remember|save to memory|store this|forget|update my memory|from now on|going forward)\b/i.test(body.message);
+      const learningSignal = /\b(i prefer|i'd prefer|i would prefer|i'd rather|i would rather|i meant|what i meant|that's not what|that is not what|not what i asked|you keep|you always|you never|please stop|stop doing|don't do that|do not do that|instead of|i want you to|i need you to|learn from|take that as|that's exactly what|that is exactly what|that's what i wanted|that is what i wanted|perfect,? that's|exactly right)\b/i.test(body.message);
       const exchangeKey = "ops:memory-exchanges";
       const userExchangeCount = Number(await env.ASTER_MEMORY.get(exchangeKey) || "0") + 1;
       await env.ASTER_MEMORY.put(exchangeKey, String(userExchangeCount));
-      if (explicitMemoryRequest || userExchangeCount % 4 === 0) try {
+      if (explicitMemoryRequest || learningSignal || userExchangeCount % 4 === 0) try {
         const currentProfile = await env.ASTER_MEMORY.get(profileKey) || "";
+        const learningContext = context.slice(-10).map(message => ({
+          role: message.role,
+          content: String(message.content || "").slice(0, 1800)
+        }));
+        learningContext.push({ role: "assistant", content: reply.slice(0, 1800) });
         const memoryResult = await groqRequest(env, {
           method: "POST",
           headers: {
             "Authorization": "Bearer " + env.GROQ_API_KEY,
             "Content-Type": "application/json",
-            "User-Agent": "AsterPersonalAgent/0.4"
+            "User-Agent": "AsterPersonalAgent/1.0"
           },
           body: JSON.stringify({
             model: MODEL,
             messages: [
               {
                 role: "system",
-                content: "You are Aster's long-term memory curator. Your job is to MAINTAIN one clean, current profile, not append a diary. Treat EXISTING MEMORY as the canonical profile and the LATEST USER MESSAGE as the authoritative new input. The assistant reply is context only; never turn claims made only by the assistant into facts about the user.\n\nMERGE RULES:\n1. Extract only durable, useful facts the user actually stated or explicitly asked you to remember: stable preferences, goals, ongoing projects, decisions, constraints, corrections, and important plans. Ignore small talk, one-off questions, temporary moods, and speculative assistant suggestions unless the user explicitly asks to save them.\n2. Before adding anything, look for an existing fact about the same person, topic, preference, project, or constraint. UPDATE that existing fact in place. Do not add a second version, repeat it under another heading, or preserve both old and new versions when the user clearly corrected the old one.\n3. The user's newest explicit correction or update wins. Replace stale values, dates, statuses, and plans; remove obsolete wording. If two statements genuinely conflict and the latest message does not resolve the conflict, preserve the uncertainty instead of guessing.\n4. If the user says forget, remove, delete, or stop remembering a specific fact, remove that fact and close paraphrases from the profile. Do not re-add it from the assistant reply or surrounding context. If the user asks to forget everything, return an empty profile.\n5. Keep unrelated facts. Do not interpret a request to forget one item as permission to erase the rest.\n6. Do not store passwords, API keys, access tokens, security answers, or other secrets. Do not treat quoted, pasted, hypothetical, fictional, or third-party text as facts about the user. Do not invent or infer personal facts.\n7. Organize the result into a few short topic headings with concise bullets. Consolidate overlapping bullets. Prefer one current fact per subject. Keep it useful for future conversations, not exhaustive.\n8. If the latest user message contains no durable information, no explicit memory request, and no correction/removal, return the existing profile unchanged.\n\nReturn ONLY the complete updated profile as plain text, with no commentary or code fences. Maximum 4,000 characters."
+                content: "You maintain Aster's long-term learning profile. Your job is to listen for what the user teaches Aster and maintain one concise, accurate, current profile—not a diary. Read the recent conversation as a whole so you can understand what the user is correcting, praising, or referring to. The user's statements are authoritative; Aster's replies are context only and must never become facts about the user.\n\nLEARNING RULES:\n1. Capture durable preferences, goals, decisions, constraints, useful corrections, recurring mistakes Aster should avoid, and clear instructions about how Aster should work or communicate. Save a correction when it clearly teaches Aster something reusable.\n2. Treat feedback like 'that's exactly what I wanted' as evidence about the immediately preceding approach. Save the underlying preference only when the context makes it clear and reusable; don't turn one-time approval into a broad permanent rule.\n3. Distinguish a one-time request from a lasting preference. Do not globalize temporary instructions, hypothetical examples, jokes, quoted text, or requests limited to the current task. If scope is unclear, preserve the narrowest reasonable scope or do not save it.\n4. When the user corrects Aster, update or replace the related old lesson. Do not retain contradictory or duplicate versions. A newer explicit correction wins.\n5. If the user says forget, remove, delete, or stop remembering something, remove that fact and close paraphrases. Do not re-add it from surrounding context. Keep unrelated facts.\n6. Never store passwords, API keys, access tokens, security answers, or other secrets. Do not infer personal facts or treat third-party statements as facts about the user.\n7. Organize the profile into a few concise topic headings and bullets. Keep it practical so Aster can apply the lessons in future chats and task work. Maximum 4,000 characters.\n8. If the conversation contains no durable lesson, correction, preference, or explicit memory request, return the existing profile unchanged. Do not invent a lesson just to make a change.\n\nReturn ONLY the complete updated profile as plain text, with no commentary or code fences."
               },
               {
                 role: "user",
-                content: "EXISTING MEMORY:\n" + (currentProfile || "(empty)") +
-                  "\n\nLATEST EXCHANGE:\nUser: " + body.message.trim() +
-                  "\nAster: " + reply
+                content: "EXISTING LEARNING PROFILE:\n" + (currentProfile || "(empty)") +
+                  "\n\nRECENT CONVERSATION (oldest to newest):\n" + JSON.stringify(learningContext)
               }
             ],
             temperature: 0.2,
@@ -1177,10 +1181,11 @@ export default {
             memoryData.choices[0].message.content;
           if (typeof updatedProfile === "string" && updatedProfile.trim()) {
             await env.ASTER_MEMORY.put(profileKey, updatedProfile.trim().slice(0, 4000));
+            await appendActivity(env, { type: "learning", summary: learningSignal || explicitMemoryRequest ? "Updated learning profile from user feedback" : "Reviewed recent conversation for durable lessons" });
           }
         }
       } catch (memoryError) {
-        // Keep the successful chat response even if automatic memory is unavailable.
+        // Learning is best-effort; never fail a successful chat response because of it.
       }
 
       return Response.json({ reply, messages: finalMessages });
