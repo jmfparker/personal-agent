@@ -38,6 +38,7 @@ def ask_groq(prompt: str) -> str:
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
+            "User-Agent": "AsterPersonalAgent/0.1",
         },
         method="POST",
     )
