@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateEmpiricalHitRate, easternDate, extractRecentGameLog, normalizeTeam, parseCandidateJson, findRosterPlayerId, rosterContainsPlayer, validateCandidateAgainstSchedule } from "./nba-data.js";
+import { calculateEmpiricalHitRate, easternDate, marketCategoryMatches, extractRecentGameLog, normalizeTeam, parseCandidateJson, findRosterPlayerId, rosterContainsPlayer, validateCandidateAgainstSchedule } from "./nba-data.js";
 
 const now = Date.parse("2026-12-25T22:00:00Z");
 const schedule = [
@@ -82,4 +82,11 @@ test("calculates empirical hit rate from the exact prop stat and side", () => {
   assert.equal(result.hits, 6);
   assert.equal(result.rate, 0.5);
   assert.equal(calculateEmpiricalHitRate(games.slice(0, 5), "points", 25.5, "over", 10).ok, false);
+});
+
+test("matches prop category labels without confusing different markets", () => {
+  assert.equal(marketCategoryMatches("points", "Over 24.5 PTS"), true);
+  assert.equal(marketCategoryMatches("rebounds", "Over 9.5 rebounds"), true);
+  assert.equal(marketCategoryMatches("points", "Over 9.5 rebounds"), false);
+  assert.equal(marketCategoryMatches("threes", "Over 3.5 3PM"), true);
 });
