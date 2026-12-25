@@ -154,7 +154,7 @@ footer{font-size:11px;color:#777e89;text-align:center;padding:0 8px 8px}
 </style>
 </head>
 <body>
-<header><div><div class="brand">Aster</div><div class="status" id="status">Your independent AI assistant</div></div><div style="display:flex;gap:8px"><button id="briefing" type="button">Daily briefing</button><button id="memory" type="button">Memory</button><button id="clear" type="button">Clear chat</button></div></header>
+<header><div><div class="brand">Aster</div><div class="status" id="status">Your independent AI assistant</div></div><div style="display:flex;gap:8px"><button id="briefing" type="button">Daily briefing</button><button id="tasks" type="button">Tasks</button><button id="memory" type="button">Memory</button><button id="clear" type="button">Clear chat</button></div></header>
 <main><div id="messages"><div id="intro">I'm Aster.<br>What would you like to work on?</div></div>
 <form id="form"><textarea id="input" rows="1" placeholder="Message Aster..." aria-label="Message Aster"></textarea><button id="send" type="submit">Send</button></form>
 <footer>Your conversation is saved privately so it follows you between sessions.</footer></main>
@@ -169,6 +169,11 @@ footer{font-size:11px;color:#777e89;text-align:center;padding:0 8px 8px}
 <div class="right"><button id="cancelMemory" type="button">Cancel</button><button id="saveMemory" type="button">Save changes</button></div>
 </div>
 </div></div>
+<div id="tasksPanel" role="dialog" aria-modal="true" aria-labelledby="tasksTitle" style="display:none;position:fixed;inset:0;z-index:20;background:#000b;align-items:center;justify-content:center;padding:18px">
+<div class="memorybox"><h2 id="tasksTitle">Aster's task list</h2><p>Tasks are saved separately from chat and memory, so they stay here between conversations.</p>
+<form id="taskForm" style="display:flex;gap:8px;margin:14px 0"><input id="taskInput" maxlength="240" placeholder="Add a task..." required style="min-width:0;flex:1;padding:12px;border-radius:12px;border:1px solid #41444d;background:#15171c;color:white;font-size:16px"><button type="submit">Add</button></form>
+<div id="taskList" style="display:flex;flex-direction:column;gap:9px"></div><div id="taskStatus" style="min-height:18px;color:#b9c7df;font-size:12px;margin-top:10px"></div>
+<div class="memoryActions"><span></span><div class="right"><button id="closeTasks" type="button">Close</button></div></div></div></div>
 <div id="login"><div class="loginbox"><h1>Talk to Aster</h1><div id="loginStatus" role="status" aria-live="polite" style="display:block;margin:12px 0;padding:12px;border:1px solid #596273;border-radius:8px;color:#fff;background:#252a33">Login page loaded. Waiting for password.</div><p>Enter your private access password to open your chat.</p><form id="loginform"><input id="password" type="password" autocomplete="current-password" placeholder="Access password" required><button type="submit">Unlock Aster</button></form><div id="error"></div><p class="hint">Your password is kept only for this browser session.</p></div></div>
 <script>
 (function(){
@@ -227,6 +232,39 @@ $("messages").scrollTop=$("messages").scrollHeight;
 async function unlock(value){const status=$("loginStatus");if(status){status.textContent="Password submitted. Contacting Aster...";status.style.display="block";status.style.background="#252a33";status.style.border="2px solid #8798b8";} $("error").textContent="";$("error").style.display="block";$("error").textContent="Contacting Aster...";await loadHistory(value);}
 if(token){unlock(token);}
 $("loginform").addEventListener("submit",e=>{e.preventDefault();const value=$("password").value;if(!value){showLoginError("The password field was empty.");return;}const status=$("loginStatus");if(status){status.textContent="Form submitted. Sending login request...";status.style.display="block";} $("password").value="";unlock(value);});
+let taskItems=[];
+async function loadTasks(){
+ $("taskStatus").textContent="Loading tasks...";
+ try{const r=await fetch("/tasks",{headers:{"Authorization":"Bearer "+token}});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load tasks.");taskItems=Array.isArray(d.tasks)?d.tasks:[];renderTasks();}
+ catch(e){$("taskStatus").textContent=e.message;}
+}
+function renderTasks(){
+ const list=$("taskList");list.innerHTML="";
+ if(!taskItems.length){const empty=document.createElement("p");empty.textContent="No tasks yet. Add one above.";empty.style.color="#aeb3bd";list.appendChild(empty);}
+ taskItems.forEach(task=>{
+  const row=document.createElement("div");row.style.cssText="display:flex;align-items:center;gap:10px;padding:10px;border:1px solid #41444d;border-radius:12px";
+  const check=document.createElement("input");check.type="checkbox";check.checked=!!task.done;check.addEventListener("change",()=>updateTask(task.id,{done:check.checked}));
+  const label=document.createElement("span");label.textContent=task.text;label.style.cssText="flex:1;overflow-wrap:anywhere;"+(task.done?"text-decoration:line-through;color:#9298a2":"");
+  const del=document.createElement("button");del.type="button";del.textContent="Delete";del.addEventListener("click",()=>deleteTask(task.id));
+  row.append(check,label,del);list.appendChild(row);
+ });
+ $("taskStatus").textContent=taskItems.filter(t=>!t.done).length+" active · "+taskItems.filter(t=>t.done).length+" completed";
+}
+async function addTask(value){
+ const r=await fetch("/tasks",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({text:value})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not add task.");taskItems=d.tasks;renderTasks();
+}
+async function updateTask(id,changes){
+ try{const r=await fetch("/tasks",{method:"PATCH",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({id,...changes})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not update task.");taskItems=d.tasks;renderTasks();}
+ catch(e){$("taskStatus").textContent=e.message;await loadTasks();}
+}
+async function deleteTask(id){
+ try{const r=await fetch("/tasks",{method:"DELETE",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({id})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not delete task.");taskItems=d.tasks;renderTasks();}
+ catch(e){$("taskStatus").textContent=e.message;}
+}
+$("tasks").addEventListener("click",async()=>{$("tasksPanel").style.display="flex";await loadTasks();});
+$("closeTasks").addEventListener("click",()=> $("tasksPanel").style.display="none");
+$("tasksPanel").addEventListener("click",e=>{if(e.target===$("tasksPanel"))$("tasksPanel").style.display="none";});
+$("taskForm").addEventListener("submit",async e=>{e.preventDefault();const value=$("taskInput").value.trim();if(!value)return;$("taskInput").value="";try{await addTask(value);}catch(err){$("taskStatus").textContent=err.message;}});
 async function openMemory(){try{$("memoryStatus").textContent="Loading memory...";const r=await fetch("/memory",{headers:{"Authorization":"Bearer "+token}});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load memory.");$("memoryText").value=d.memory||"";$("memoryStatus").textContent=d.memory?"Loaded. Edit any detail you want to change or remove.":"No long-term memory saved yet.";$("memoryPanel").style.display="flex";$("memoryText").focus();}catch(e){$("status").textContent=e.message;}}
 async function saveMemory(){try{$("saveMemory").disabled=true;$("memoryStatus").textContent="Saving...";const r=await fetch("/memory",{method:"PUT",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({memory:$("memoryText").value})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not save memory.");$("memoryText").value=d.memory||"";$("memoryStatus").textContent="Saved successfully.";$("status").textContent="Long-term memory updated";}catch(e){$("memoryStatus").textContent=e.message;}finally{$("saveMemory").disabled=false;}}
 $("briefing").addEventListener("click",async()=>{
@@ -323,7 +361,7 @@ export default {
     if (url.pathname === "/diagnostic" && request.method === "GET") {
       return new Response(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aster password check</title><main style="font:16px system-ui;max-width:420px;margin:15vh auto;padding:24px"><h2>Aster password check</h2><p>Enter the same password you use to unlock Aster. It is checked on the server and never displayed or saved by this page.</p><form id="f"><input id="p" type="password" autocomplete="off" required style="box-sizing:border-box;width:100%;padding:12px"><button style="margin-top:12px;padding:10px">Check password</button></form><p id="result"></p></main><script>document.getElementById("f").addEventListener("submit",async e=>{e.preventDefault();const p=document.getElementById("p");const result=document.getElementById("result");const password=p.value;p.value="";result.textContent="Checking...";try{const r=await fetch("/diagnostic",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password})});const d=await r.json();if(!d.matches){result.textContent="NO MATCH: the password entered differs from the deployed secret.";return;}result.textContent="Password matches. Testing Aster's actual login request...";const h=await fetch("/history",{headers:{"Authorization":"Bearer "+password,"Cache-Control":"no-store"}});const body=await h.json().catch(()=>({}));result.textContent=h.status===200?"MATCH + LOGIN API ACCEPTED (HTTP 200). The issue is in the page's login flow.":"MATCH, BUT LOGIN API RETURNED HTTP "+h.status+": "+(body.error||"No error details.");}catch{result.textContent="Check failed. Try again.";}});</script>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
-    if (!["/chat", "/history", "/memory", "/briefing"].includes(url.pathname)) return new Response("Not found", { status: 404 });
+    if (!["/chat", "/history", "/memory", "/briefing", "/tasks"].includes(url.pathname)) return new Response("Not found", { status: 404 });
     if (!env.GROQ_API_KEY || !env.ASTER_ACCESS_PASSWORD || !env.ASTER_MEMORY) {
       const missing = [!env.GROQ_API_KEY && "GROQ_API_KEY", !env.ASTER_ACCESS_PASSWORD && "ASTER_ACCESS_PASSWORD", !env.ASTER_MEMORY && "ASTER_MEMORY KV binding"].filter(Boolean);
       return Response.json({ error: "Aster is not fully configured: " + missing.join(", ") + " missing." }, { status: 503 });
@@ -343,6 +381,36 @@ export default {
         return Response.json({ briefing: saved || null, status: status || null });
       } catch {
         return Response.json({ error: "Could not load the latest briefing." }, { status: 500 });
+      }
+    }
+    if (url.pathname === "/tasks") {
+      try {
+        const tasks = await env.ASTER_MEMORY.get("tasks:main", "json") || [];
+        if (request.method === "GET") return Response.json({ tasks });
+        if (request.method === "POST" || request.method === "PATCH" || request.method === "DELETE") {
+          let body;
+          try { body = await request.json(); } catch { return Response.json({ error: "Invalid request." }, { status: 400 }); }
+          let next = Array.isArray(tasks) ? tasks : [];
+          if (request.method === "POST") {
+            const taskText = typeof body.text === "string" ? body.text.trim() : "";
+            if (!taskText || taskText.length > 240) return Response.json({ error: "Task text must be 1–240 characters." }, { status: 400 });
+            if (next.length >= 200) return Response.json({ error: "Task limit reached. Delete completed tasks first." }, { status: 400 });
+            next.push({ id: crypto.randomUUID(), text: taskText, done: false, createdAt: new Date().toISOString() });
+          } else {
+            if (typeof body.id !== "string") return Response.json({ error: "Task ID is required." }, { status: 400 });
+            if (request.method === "DELETE") next = next.filter(task => task.id !== body.id);
+            else {
+              const task = next.find(item => item.id === body.id);
+              if (!task || typeof body.done !== "boolean") return Response.json({ error: "Task or completion value not found." }, { status: 404 });
+              task.done = body.done;
+            }
+          }
+          await env.ASTER_MEMORY.put("tasks:main", JSON.stringify(next));
+          return Response.json({ ok: true, tasks: next });
+        }
+        return Response.json({ error: "Method not allowed." }, { status: 405 });
+      } catch {
+        return Response.json({ error: "Could not access saved tasks." }, { status: 500 });
       }
     }
     const memoryKey = "conversation:main";
