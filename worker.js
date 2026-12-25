@@ -169,7 +169,7 @@ footer{font-size:11px;color:#777e89;text-align:center;padding:0 8px 8px}
 <div class="right"><button id="cancelMemory" type="button">Cancel</button><button id="saveMemory" type="button">Save changes</button></div>
 </div>
 </div></div>
-<div id="login"><div class="loginbox"><h1>Talk to Aster</h1><div id="loginStatus" role="status" aria-live="polite" style="display:block;margin:12px 0;padding:12px;border:1px solid #596273;border-radius:8px;color:#fff;background:#252a33">Login page loaded. Waiting for password.</div><p>Enter your private access password to open your chat.</p><form id="loginform"><input id="password" type="password" autocomplete="current-password" placeholder="Access password" required><button type="submit" onclick="document.getElementById(&quot;loginStatus&quot;).textContent=&quot;Unlock button tapped&quot;;">Unlock Aster</button></form><div id="error"></div><p class="hint">Your password is kept only for this browser session.</p></div></div>
+<div id="login"><div class="loginbox"><h1>Talk to Aster</h1><div id="loginStatus" role="status" aria-live="polite" style="display:block;margin:12px 0;padding:12px;border:1px solid #596273;border-radius:8px;color:#fff;background:#252a33">Login page loaded. Waiting for password.</div><p>Enter your private access password to open your chat.</p><form id="loginform"><input id="password" type="password" autocomplete="current-password" placeholder="Access password" required><button type="submit">Unlock Aster</button></form><div id="error"></div><p class="hint">Your password is kept only for this browser session.</p></div></div>
 <script>
 (function(){
 const $=id=>document.getElementById(id);
@@ -239,7 +239,7 @@ $("briefing").addEventListener("click",async()=>{
     else{
       const el=document.createElement("div");el.className="msg assistant";
       const heading=document.createElement("strong");heading.textContent="Daily AI briefing · "+new Date(d.briefing.createdAt).toLocaleString();el.appendChild(heading);el.appendChild(document.createTextNode("\\n\\n"));
-      const re=/\\[([^\\]]+)\\]\\((https?:\\/\\/[^\\s)]+)\\)/g;let last=0,match;
+      const re=/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;let last=0,match;
       while((match=re.exec(d.briefing.content))){el.appendChild(document.createTextNode(d.briefing.content.slice(last,match.index)));const a=document.createElement("a");a.textContent=match[1];a.href=match[2];a.target="_blank";a.rel="noopener noreferrer";a.style.color="#a9c7ff";a.style.textDecoration="underline";el.appendChild(a);last=re.lastIndex;}
       el.appendChild(document.createTextNode(d.briefing.content.slice(last)));$("messages").appendChild(el);
     }
