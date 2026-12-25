@@ -227,7 +227,7 @@ async function runNbaResearch(env) {
         "PLAYER / ROSTER / PROJECTION CONTEXT: Identify plausible props on today's remaining slate. For every candidate independently verify the player's CURRENT NBA team using NBA.com player profile, official roster or recent official transaction. Do not rely on historical team associations, fantasy pages or search snippets alone. Cross-check that the verified team is actually in the scheduled matchup. Gather current-season and recent game logs with sample sizes, minutes, role, usage, rates and opponent matchup. If team membership or matchup cannot be verified from an official source, mark the candidate FAIL / ineligible. Explicitly reject stale-roster mismatches such as a player assigned to a former team."
       ].join(" ")),
       searchPass("availability", [
-        "INJURIES / LIVE MARKET / INDEPENDENT CHECK: Find the latest official NBA injury report and expected lineups for remaining games; include report update time and each candidate's current status. Independently verify the exact game, opponent, official tip time/timezone, and that the game has NOT started at the research timestamp. Find exact current FanDuel player prop market, line and American odds. Prefer FanDuel directly; otherwise use a reputable odds board only if it explicitly labels the book FanDuel and provides a current update timestamp. Do not substitute another book's line. Mark any missing, stale, mismatched or unverifiable field FAIL; never infer it."
+        "INJURIES / LIVE MARKET / INDEPENDENT CHECK: Find the latest official NBA injury report and expected lineups for remaining games; include report update time and each candidate's current status. Independently verify the exact game, opponent, official tip time/timezone, and that the game has NOT started at the research timestamp. Find exact current FanDuel player prop market, line and American odds. Prefer FanDuel directly; otherwise use a reputable odds board only if it explicitly labels the book FanDuel and provides a current update timestamp. Do not substitute another book's line. Mark any missing, stale, mismatched or unverifiable field FAIL; never infer it. End with machine-readable lines: FANDUEL_MARKETS_VERIFIED: [integer count of distinct exact current player-prop markets verified]; FANDUEL_MARKETS_UNVERIFIED: [integer count of plausible candidates without a fully verified exact market]. Count only markets with player, matchup, game date, market, line, American odds, explicit FanDuel label and current timestamp all verified. If none qualify, write zero."
       ].join(" "))
     ]);
 
@@ -238,7 +238,7 @@ async function runNbaResearch(env) {
       "=== ORIGINAL SLATE / TEAM DOSSIER ===\n" + passes[0],
       "=== ORIGINAL PLAYER DOSSIER ===\n" + passes[1],
       "=== ORIGINAL INJURY / MARKET DOSSIER ===\n" + passes[2],
-      "=== CROSS-CHECK REQUIREMENT ===\nThe three independent research passes must agree on player team, matchup, game date, future tip time, injury status and exact FanDuel market.",
+      "=== CROSS-CHECK REQUIREMENT ===\nThe three independent research passes must agree on player team, matchup, game date, future tip time, injury status and exact FanDuel market. The availability dossier ends with FANDUEL_MARKETS_VERIFIED and FANDUEL_MARKETS_UNVERIFIED counts; use these to distinguish no verified markets from verified markets with no positive edge. Missing counts mean no verified markets.",
       "=== INDEPENDENT VERIFICATION RULE ===\nUse the official roster/player-profile evidence from the player pass and the official schedule/injury/market evidence from the slate and availability passes as independent checks. Treat conflicts or missing evidence as FAIL.",
       "HARD RULES: The deterministic schedule feed above (NBA official CDN when available; otherwise ESPN's public NBA scoreboard fallback) overrides all model-generated schedule claims. Only recommend a game present in that feed with status=upcoming and tipUtc strictly later than the research timestamp. Games marked live, completed, status_conflict, missing, or unknown are disqualified. If both schedule feeds fail, recommend NO PICKS. State which schedule source was used. Three research passes agreeing cannot override the deterministic schedule. Only recommend candidates for whom all three research passes provide mutually consistent player/team/market verification. Never repair a failed candidate by guessing. The player's verified current team must be one of the two teams in the exact scheduled game. Never use a completed or in-progress game.",
       "ODDS MATH: American odds conversion is mandatory and must be exact: negative odds -X => 100*X/(X+100); positive odds +X => 100/(X+100). This is the break-even probability before accounting for vig. Never confuse odds-implied probability with estimated chance to win. The renderer will independently recalculate and correct the displayed implied probability from the American odds.",
@@ -317,7 +317,22 @@ async function runNbaResearch(env) {
       }
       const hasProp = /\b(over|under)\s+\d+(?:\.\d+)?\b/i.test(heading);
       const oddsMatch = marketLine.match(/[+-]\s?\d{2,5}\b/);
-      const hasExactMarket = /fan.?duel/i.test(marketLine) && hasProp && Boolean(oddsMatch);
+      const playerName = heading.split(/\s+(?:—|–|-)\s+/)[0].trim();
+      const availabilityLower = String(passes[2] || "").toLowerCase();
+      const playerLower = playerName.toLowerCase();
+      const playerEvidenceIndex = availabilityLower.indexOf(playerLower);
+      const playerEvidence = playerEvidenceIndex >= 0
+        ? availabilityLower.slice(Math.max(0, playerEvidenceIndex - 500), playerEvidenceIndex + 1800)
+        : "";
+      const exactLine = (heading.match(/\b(?:over|under)\s+(\d+(?:\.\d+)?)/i) || [])[1] || "";
+      const exactOdds = oddsMatch ? oddsMatch[0].replace(/\s/g, "") : "";
+      const availabilityConfirmsMarket = Boolean(playerEvidence) &&
+        playerEvidence.includes(exactLine) &&
+        playerEvidence.includes(exactOdds) &&
+        /fan.?duel/.test(playerEvidence);
+      const playerPassConfirmsIdentity = String(passes[1] || "").toLowerCase().includes(playerLower);
+      const hasExactMarket = /fan.?duel/i.test(marketLine) && hasProp && Boolean(oddsMatch) &&
+        availabilityConfirmsMarket && playerPassConfirmsIdentity;
       if (!hasExactMarket) {
         rejectedReasons.market++;
         continue;
@@ -357,12 +372,15 @@ async function runNbaResearch(env) {
     } else if (accepted.length) {
       category = "QUALIFIED PICKS";
       categoryReason = accepted.length + " candidate(s) passed schedule, exact-market and quantified positive-edge checks.";
-    } else if (rejectedReasons.market > 0 || /no (?:current )?fan.?duel|no (?:verified )?markets|market.{0,30}(?:unavailable|not posted|unverified)|no exact.{0,20}line/i.test(passes[2])) {
-      category = "UPCOMING GAMES — NO VERIFIED FANDUEL MARKETS";
-      categoryReason = "Games remain, but no exact, current FanDuel player-prop market passed verification.";
     } else {
-      category = "VERIFIED MARKETS — NO QUALIFIED VALUE";
-      categoryReason = "The research did not establish a quantified positive edge of at least one percentage point above the market break-even probability.";
+      const verifiedMarketCount = Number((String(passes[2] || "").match(/FANDUEL_MARKETS_VERIFIED:\s*(\d+)/i) || [])[1] || 0);
+      if (verifiedMarketCount > 0) {
+        category = "VERIFIED MARKETS — NO QUALIFIED VALUE";
+        categoryReason = verifiedMarketCount + " exact FanDuel market(s) were independently verified, but none passed the quantified positive-edge requirement.";
+      } else {
+        category = "UPCOMING GAMES — NO VERIFIED FANDUEL MARKETS";
+        categoryReason = "Games remain, but the independent availability pass did not verify any exact, current FanDuel player-prop market.";
+      }
     }
 
     if (accepted.length) {
