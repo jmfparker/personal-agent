@@ -558,7 +558,7 @@ $("briefing").addEventListener("click",async()=>{
     const stamp=Number.isFinite(created)?new Date(created).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"just now";
     const report=String(d?.briefing?.content||"").trim();
     el.classList.add("nba-report");
-    el.textContent="Here's the latest NBA research · "+stamp+"\\n\\n"+report;
+    el.textContent="Here's the latest NBA research · "+stamp+String.fromCharCode(10,10)+report;
     $("status").textContent="NBA research complete";
   }catch(e){el.textContent="NBA research failed ["+researchStage+"]: "+e.message;$("status").textContent="Research failed";}
   finally{$("briefing").disabled=false;}
