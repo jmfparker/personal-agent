@@ -1,0 +1,91 @@
+name: Aster Python Sandbox
+run-name: Python sandbox \${{ inputs.request_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: "Aster job identifier"
+        required: true
+        type: string
+      script_b64:
+        description: "Base64-encoded Python script"
+        required: true
+        type: string
+      callback_token:
+        description: "One-time callback authorization"
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  execute:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out sandbox definition only
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare isolated run
+        env:
+          SCRIPT_B64: \${{ inputs.script_b64 }}
+          REQUEST_ID: \${{ inputs.request_id }}
+        run: |
+          mkdir -p /tmp/aster-python
+          python - <<'PY'
+          import base64, os, pathlib, json
+          raw = base64.b64decode(os.environ["SCRIPT_B64"], validate=True)
+          if len(raw) > 18000:
+              raise SystemExit("Script exceeds the 18 KB limit.")
+          pathlib.Path("/tmp/aster-python/main.py").write_bytes(raw)
+          pathlib.Path("/tmp/aster-python/result.json").write_text(json.dumps({
+              "requestId": os.environ["REQUEST_ID"],
+              "output": "Runner did not complete.",
+              "exitCode": 1,
+              "timedOut": False
+          }))
+          PY
+      - name: Build the fixed Python image with approved packages
+        run: docker build --pull -t aster-python-sandbox:latest .github/sandbox
+      - name: Execute in a restricted container
+        id: execute
+        continue-on-error: true
+        env:
+          REQUEST_ID: \${{ inputs.request_id }}
+        run: |
+          set +e
+          timeout --signal=KILL 25s docker run --rm \
+            --network none --memory 512m --cpus 1 --pids-limit 64 \
+            --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user 65534:65534 \
+            --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+            --mount type=bind,src=/tmp/aster-python/main.py,dst=/sandbox/main.py,readonly \
+            aster-python-sandbox:latest python -I /sandbox/main.py 2>&1 | head -c 16000 > /tmp/aster-python/output.txt
+          result_code=\${PIPESTATUS[0]}
+          set -e
+          export RESULT_CODE="$result_code"
+          python - <<'PY'
+          import json, os, pathlib
+          request_id=os.environ.get("REQUEST_ID","")
+          output=pathlib.Path("/tmp/aster-python/output.txt")
+          text=output.read_text(errors="replace") if output.exists() else "No output was captured."
+          code=int(os.environ.get("RESULT_CODE","1"))
+          pathlib.Path("/tmp/aster-python/result.json").write_text(json.dumps({
+              "requestId": request_id,
+              "output": text[:16000],
+              "exitCode": code,
+              "timedOut": code in (124,137)
+          }))
+          PY
+      - name: Return result to Aster
+        if: always()
+        env:
+          CALLBACK_TOKEN: \${{ inputs.callback_token }}
+        run: |
+          if [ -f /tmp/aster-python/result.json ]; then
+            curl --fail --silent --show-error --max-time 15 \
+              -X POST "https://personal-agent.jamesparkereagle.workers.dev/dev/python/result" \
+              -H "Authorization: Bearer $CALLBACK_TOKEN" \
+              -H "Content-Type: application/json" \
+              --data-binary @/tmp/aster-python/result.json
+          fi
