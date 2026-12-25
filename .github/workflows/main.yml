@@ -32,6 +32,7 @@ jobs:
         run: node --check worker.js
 
       - name: Run Aster
+        if: github.event_name == 'workflow_dispatch'
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           ASTER_PROMPT: ${{ github.event.inputs.prompt || 'Introduce yourself briefly. Explain what you are able to do right now.' }}
