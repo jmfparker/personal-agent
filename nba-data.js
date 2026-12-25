@@ -134,3 +134,36 @@ export function extractRecentGameLog(data, limit = 15) {
   }
   return rows.sort((a, b) => Date.parse(b.date) - Date.parse(a.date)).slice(0, Math.max(1, Math.min(30, limit)));
 }
+
+export function calculateEmpiricalHitRate(games, propCategory, line, side, minSample = 10) {
+  const category = String(propCategory || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const threshold = Number(line);
+  const direction = String(side || "").toLowerCase();
+  if (!Number.isFinite(threshold) || !["over", "under"].includes(direction)) return { ok: false, reason: "invalid line or side" };
+  const keyMap = {
+    points: ["PTS"], point: ["PTS"], pts: ["PTS"],
+    rebounds: ["REB"], rebound: ["REB"], reb: ["REB"],
+    assists: ["AST"], assist: ["AST"], ast: ["AST"],
+    blocks: ["BLK"], block: ["BLK"], blk: ["BLK"],
+    steals: ["STL"], steal: ["STL"], stl: ["STL"],
+    threes: ["3PT"], threepointers: ["3PT"], threepointer: ["3PT"], threepm: ["3PT"], threept: ["3PT"], "3p": ["3PT"],
+    pra: ["PTS", "REB", "AST"], pr: ["PTS", "REB"], pa: ["PTS", "AST"], ra: ["REB", "AST"]
+  };
+  const keys = keyMap[category];
+  if (!keys) return { ok: false, reason: "unsupported prop category" };
+  const values = [];
+  for (const game of Array.isArray(games) ? games : []) {
+    const parts = keys.map(key => {
+      const raw = game?.stats?.[key];
+      if (raw === undefined || raw === null) return NaN;
+      const text = String(raw).trim();
+      const number = key === "3PT" ? Number(text.split("-")[0]) : Number(text);
+      return Number.isFinite(number) ? number : NaN;
+    });
+    if (parts.some(value => !Number.isFinite(value))) continue;
+    values.push(parts.reduce((sum, value) => sum + value, 0));
+  }
+  if (values.length < minSample) return { ok: false, reason: "insufficient game-log sample", sampleSize: values.length, required: minSample, values };
+  const hits = values.filter(value => direction === "over" ? value > threshold : value < threshold).length;
+  return { ok: true, sampleSize: values.length, hits, rate: hits / values.length, values };
+}
