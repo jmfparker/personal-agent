@@ -60,7 +60,7 @@ jobs:
             --user 65534:65534 \
             --tmpfs /tmp:rw,noexec,nosuid,size=64m \
             --mount type=bind,src=/tmp/aster-python/main.py,dst=/sandbox/main.py,readonly \
-            aster-python-sandbox:latest python -I /sandbox/main.py 2>&1 | head -c 16000 > /tmp/aster-python/output.txt
+            aster-python-sandbox:latest python -I -B /sandbox/main.py 2>&1 | head -c 16000 > /tmp/aster-python/output.txt
           result_code=${PIPESTATUS[0]}
           set -e
           export RESULT_CODE="$result_code"
