@@ -95,7 +95,7 @@ export default {
       return new Response("Not found", { status: 404 });
     }
     if (!env.GROQ_API_KEY || !env.ASTER_ACCESS_PASSWORD) {
-      return Response.json({ error: "Aster is not configured yet." }, { status: 503 });
+      return Response.json({ error: "Aster config check: GROQ_API_KEY " + (env.GROQ_API_KEY ? "present" : "MISSING") + "; ASTER_ACCESS_PASSWORD " + (env.ASTER_ACCESS_PASSWORD ? "present" : "MISSING") + "." }, { status: 503 });
     }
     const auth = request.headers.get("Authorization") || "";
     const supplied = auth.startsWith("Bearer ") ? auth.slice(7) : "";
