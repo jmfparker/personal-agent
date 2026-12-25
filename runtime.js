@@ -1,21 +1,47 @@
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const MAX_ATTEMPTS = 3;
-const MAX_AUTOMATIC_WAIT_MS = 5000;
+// Never hold a Worker request open for a long provider quota reset. Longer waits are
+// recorded and surfaced to the caller instead of being retried inside this invocation.
+const MAX_AUTOMATIC_WAIT_MS = 15000;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-function retryDelay(response, attempt) {
-  const header = Number(response.headers.get("retry-after"));
-  if (Number.isFinite(header) && header > 0) return Math.ceil(header * 1000);
-  return response.clone().text().then(body => {
-    const match = body.match(/try again in\s+(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|seconds?|m|minutes?)/i);
+async function retryDecision(response, attempt) {
+  const data = await response.clone().json().catch(() => ({}));
+  const error = data?.error || {};
+  const message = String(error.message || data?.message || "");
+  const code = String(error.code || error.type || "").toLowerCase();
+  const text = (code + " " + message).toLowerCase();
+  const quotaExhausted = /insufficient_quota|billing|daily (?:token |request )?limit|quota (?:exceeded|exhausted)|exceeded your current quota/.test(text);
+  if (quotaExhausted) return { retry: false, reason: "quota_exhausted", delayMs: 0 };
+
+  let delayMs = 0;
+  const retryAfter = response.headers.get("retry-after");
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds) && seconds >= 0) delayMs = Math.ceil(seconds * 1000);
+    else {
+      const date = Date.parse(retryAfter);
+      if (Number.isFinite(date)) delayMs = Math.max(0, date - Date.now());
+    }
+  }
+  if (!delayMs) {
+    const reset = response.headers.get("x-ratelimit-reset-tokens") || response.headers.get("x-ratelimit-reset-requests");
+    if (reset) {
+      const match = reset.match(/^(\d+(?:\.\d+)?)(ms|s|m)?$/i);
+      if (match) delayMs = Math.ceil(Number(match[1]) * ((match[2] || "s").toLowerCase() === "m" ? 60000 : (match[2] || "s").toLowerCase() === "ms" ? 1 : 1000));
+    }
+  }
+  if (!delayMs) {
+    const match = message.match(/try again in\s+(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|seconds?|m|minutes?)/i);
     if (match) {
       const amount = Number(match[1]);
       const unit = match[2].toLowerCase();
-      return Math.ceil(amount * (unit.startsWith("m") ? 60000 : unit.startsWith("s") ? 1000 : 1));
-    }
-    return Math.min(500 * (2 ** attempt), MAX_AUTOMATIC_WAIT_MS);
-  }).catch(() => Math.min(500 * (2 ** attempt), MAX_AUTOMATIC_WAIT_MS));
+      delayMs = Math.ceil(amount * (unit.startsWith("m") ? 60000 : unit.startsWith("s") ? 1000 : 1));
+    } else delayMs = Math.min(500 * (2 ** attempt), MAX_AUTOMATIC_WAIT_MS);
+  }
+  if (delayMs > MAX_AUTOMATIC_WAIT_MS) return { retry: false, reason: "retry_after_too_long", delayMs };
+  return { retry: true, reason: "temporary_throttle", delayMs };
 }
 
 async function recordMetric(env, event) {
@@ -25,7 +51,7 @@ async function recordMetric(env, event) {
   try {
     const current = await env.ASTER_MEMORY.get(key, "json") || {
       date: day, requests: 0, successes: 0, errors: 0, rateLimits: 0,
-      retries: 0, totalLatencyMs: 0, lastUpdated: null
+      retries: 0, retrySkipped: 0, quotaExhausted: 0, totalLatencyMs: 0, lastUpdated: null
     };
     current.requests += 1;
     current.totalTokens = (current.totalTokens || 0) + (event.totalTokens || 0);
@@ -35,13 +61,15 @@ async function recordMetric(env, event) {
     else current.errors += 1;
     if (event.status === 429) current.rateLimits += 1;
     if (event.retry) current.retries += 1;
+    if (event.retrySkipped) current.retrySkipped += 1;
+    if (event.quotaExhausted) current.quotaExhausted += 1;
     current.totalLatencyMs += event.latencyMs;
     current.averageLatencyMs = Math.round(current.totalLatencyMs / current.requests);
     current.lastUpdated = new Date().toISOString();
     await env.ASTER_MEMORY.put(key, JSON.stringify(current), { expirationTtl: 60 * 60 * 24 * 14 });
     const eventKey = "ops:events:" + day;
     const events = await env.ASTER_MEMORY.get(eventKey, "json") || [];
-    events.push({ at: new Date().toISOString(), operation: event.operation, status: event.status, latencyMs: event.latencyMs, retry: !!event.retry, totalTokens: event.totalTokens || 0 });
+    events.push({ at: new Date().toISOString(), operation: event.operation, status: event.status, latencyMs: event.latencyMs, retry: !!event.retry, retrySkipped: !!event.retrySkipped, retryReason: event.retryReason || null, retryAfterMs: event.retryAfterMs || 0, quotaExhausted: !!event.quotaExhausted, totalTokens: event.totalTokens || 0 });
     await env.ASTER_MEMORY.put(eventKey, JSON.stringify(events.slice(-100)), { expirationTtl: 60 * 60 * 24 * 7 });
   } catch {
     // Observability must never take down a successful agent request.
@@ -79,13 +107,22 @@ export async function groqRequest(env, requestInit, options = {}) {
         await recordMetric(env, { operation, status: response.status, ok: response.ok, latencyMs, retry: attempt > 0, ...usageMetrics });
         return response;
       }
-      const delay = await retryDelay(response, attempt);
-      if (delay > MAX_AUTOMATIC_WAIT_MS) {
-        await recordMetric(env, { operation, status: response.status, ok: false, latencyMs, retry: attempt > 0, ...usageMetrics });
+      const decision = response.status === 429
+        ? await retryDecision(response, attempt)
+        : { retry: true, reason: "transient_server_error", delayMs: Math.min(500 * (2 ** attempt), MAX_AUTOMATIC_WAIT_MS) };
+      if (!decision.retry) {
+        await recordMetric(env, {
+          operation, status: response.status, ok: false, latencyMs, retry: false,
+          retrySkipped: true, retryReason: decision.reason, retryAfterMs: decision.delayMs,
+          quotaExhausted: decision.reason === "quota_exhausted", ...usageMetrics
+        });
         return response;
       }
-      await recordMetric(env, { operation, status: response.status, ok: false, latencyMs, retry: true });
-      await wait(delay);
+      await recordMetric(env, {
+        operation, status: response.status, ok: false, latencyMs, retry: true,
+        retryReason: decision.reason, retryAfterMs: decision.delayMs, ...usageMetrics
+      });
+      await wait(decision.delayMs);
     } catch (error) {
       lastError = error;
       const latencyMs = Date.now() - started;
@@ -116,5 +153,5 @@ export async function readOperationalMetrics(env) {
     env.ASTER_MEMORY.get("ops:metrics:" + day, "json"),
     env.ASTER_MEMORY.get("ops:events:" + day, "json")
   ]);
-  return { date: day, metrics: metrics || { requests: 0, successes: 0, errors: 0, rateLimits: 0, retries: 0, totalTokens: 0, promptTokens: 0, completionTokens: 0, averageLatencyMs: 0 }, recentEvents: events || [] };
+  return { date: day, metrics: metrics || { requests: 0, successes: 0, errors: 0, rateLimits: 0, retries: 0, retrySkipped: 0, quotaExhausted: 0, totalTokens: 0, promptTokens: 0, completionTokens: 0, averageLatencyMs: 0 }, recentEvents: events || [] };
 }
