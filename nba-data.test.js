@@ -18,7 +18,7 @@ test("team aliases normalize common scoreboard abbreviations", () => {
 test("candidate must match an upcoming scheduled matchup and Eastern date", () => {
   const result = validateCandidateAgainstSchedule({
     fullName: "Anthony Edwards", team: "MIN", opponent: "OKC",
-    gameDate: "2026-12-25", propCategory: "points"
+    gameDate: "2026-12-26", propCategory: "points"
   }, schedule, now);
   assert.equal(result.ok, false);
   assert.match(result.reason, /date/);
