@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateEmpiricalHitRate, easternDate, marketCategoryMatches, extractRecentGameLog, normalizeTeam, parseCandidateJson, findRosterPlayerId, rosterContainsPlayer, validateCandidateAgainstSchedule } from "./nba-data.js";
+import { calculateEmpiricalHitRate, easternDate, marketCategoryMatches, extractRecentGameLog, normalizeTeam, parseCandidateJson, parseCandidateAuditJson, findRosterPlayerId, rosterContainsPlayer, validateCandidateAgainstSchedule } from "./nba-data.js";
 
 const now = Date.parse("2026-12-25T22:00:00Z");
 const schedule = [
@@ -89,4 +89,9 @@ test("matches prop category labels without confusing different markets", () => {
   assert.equal(marketCategoryMatches("rebounds", "Over 9.5 rebounds"), true);
   assert.equal(marketCategoryMatches("points", "Over 9.5 rebounds"), false);
   assert.equal(marketCategoryMatches("threes", "Over 3.5 3PM"), true);
+});
+
+test("parses structured market audit rows separately from player candidates", () => {
+  assert.deepEqual(parseCandidateAuditJson('CANDIDATE_AUDIT_JSON: {"results":[{"fullName":"A","result":"FAIL"}]}'), [{fullName:"A",result:"FAIL"}]);
+  assert.deepEqual(parseCandidateAuditJson("no audit"), []);
 });
