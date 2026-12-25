@@ -197,7 +197,7 @@ $("briefing").addEventListener("click",async()=>{
     const r=await fetch("/briefing",{headers:{"Authorization":"Bearer "+token}});
     const d=await r.json();
     if(!r.ok)throw new Error(d.error||"Could not load briefing.");
-    if(!d.briefing){const el=document.createElement("div");el.className="msg assistant";el.textContent="No daily briefing yet. Aster's first scheduled run will appear here after the next daily trigger.";$("messages").appendChild(el);}
+    if(!d.briefing){const el=document.createElement("div");el.className="msg assistant";el.textContent=d.status&&d.status.status==="error"?"The latest scheduled briefing failed: "+(d.status.message||"unknown error")+" Try again after the next scheduled run.":"No daily briefing yet. Aster's first scheduled run will appear here after the next daily trigger.";$("messages").appendChild(el);}
     else{
       const el=document.createElement("div");el.className="msg assistant";
       const heading=document.createElement("strong");heading.textContent="Daily AI briefing · "+new Date(d.briefing.createdAt).toLocaleString();el.appendChild(heading);el.appendChild(document.createTextNode("\\n\\n"));
@@ -283,8 +283,11 @@ export default {
     }
     if (url.pathname === "/briefing" && request.method === "GET") {
       try {
-        const saved = await env.ASTER_MEMORY.get("briefing:latest", "json");
-        return Response.json({ briefing: saved || null });
+        const [saved, status] = await Promise.all([
+          env.ASTER_MEMORY.get("briefing:latest", "json"),
+          env.ASTER_MEMORY.get("briefing:status", "json")
+        ]);
+        return Response.json({ briefing: saved || null, status: status || null });
       } catch {
         return Response.json({ error: "Could not load the latest briefing." }, { status: 500 });
       }
