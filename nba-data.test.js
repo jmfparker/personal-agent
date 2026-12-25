@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { easternDate, extractRecentGameLog, normalizeTeam, parseCandidateJson, findRosterPlayerId, rosterContainsPlayer, validateCandidateAgainstSchedule } from "./nba-data.js";
+import { calculateEmpiricalHitRate, easternDate, extractRecentGameLog, normalizeTeam, parseCandidateJson, findRosterPlayerId, rosterContainsPlayer, validateCandidateAgainstSchedule } from "./nba-data.js";
 
 const now = Date.parse("2026-12-25T22:00:00Z");
 const schedule = [
@@ -70,4 +70,16 @@ test("extracts dated per-game stats from ESPN seasonTypes and event metadata", (
   assert.equal(rows[0].eventId, "g1");
   assert.equal(rows[0].stats.PTS, "28");
   assert.equal(rows[1].opponent, "NYK");
+});
+
+test("calculates empirical hit rate from the exact prop stat and side", () => {
+  const games = Array.from({length: 12}, (_, i) => ({
+    stats: { PTS: String(i % 2 === 0 ? 28 : 20), REB: "7", AST: "5", "3PT": "3-8" }
+  }));
+  const result = calculateEmpiricalHitRate(games, "points", 25.5, "over", 10);
+  assert.equal(result.ok, true);
+  assert.equal(result.sampleSize, 12);
+  assert.equal(result.hits, 6);
+  assert.equal(result.rate, 0.5);
+  assert.equal(calculateEmpiricalHitRate(games.slice(0, 5), "points", 25.5, "over", 10).ok, false);
 });
