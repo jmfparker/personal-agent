@@ -1,0 +1,110 @@
+const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
+const MAX_ATTEMPTS = 3;
+const MAX_AUTOMATIC_WAIT_MS = 5000;
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function retryDelay(response, attempt) {
+  const header = Number(response.headers.get("retry-after"));
+  if (Number.isFinite(header) && header > 0) return Math.ceil(header * 1000);
+  return response.clone().text().then(body => {
+    const match = body.match(/try again in\s+(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|seconds?|m|minutes?)/i);
+    if (match) {
+      const amount = Number(match[1]);
+      const unit = match[2].toLowerCase();
+      return Math.ceil(amount * (unit.startsWith("m") ? 60000 : unit.startsWith("s") ? 1000 : 1));
+    }
+    return Math.min(500 * (2 ** attempt), MAX_AUTOMATIC_WAIT_MS);
+  }).catch(() => Math.min(500 * (2 ** attempt), MAX_AUTOMATIC_WAIT_MS));
+}
+
+async function recordMetric(env, event) {
+  if (!env?.ASTER_MEMORY) return;
+  const day = new Date().toISOString().slice(0, 10);
+  const key = "ops:metrics:" + day;
+  try {
+    const current = await env.ASTER_MEMORY.get(key, "json") || {
+      date: day, requests: 0, successes: 0, errors: 0, rateLimits: 0,
+      retries: 0, totalLatencyMs: 0, lastUpdated: null
+    };
+    current.requests += 1;
+    if (event.ok) current.successes += 1;
+    else current.errors += 1;
+    if (event.status === 429) current.rateLimits += 1;
+    if (event.retry) current.retries += 1;
+    current.totalLatencyMs += event.latencyMs;
+    current.averageLatencyMs = Math.round(current.totalLatencyMs / current.requests);
+    current.lastUpdated = new Date().toISOString();
+    await env.ASTER_MEMORY.put(key, JSON.stringify(current), { expirationTtl: 60 * 60 * 24 * 14 });
+    const eventKey = "ops:events:" + day;
+    const events = await env.ASTER_MEMORY.get(eventKey, "json") || [];
+    events.push({ at: new Date().toISOString(), operation: event.operation, status: event.status, latencyMs: event.latencyMs, retry: !!event.retry });
+    await env.ASTER_MEMORY.put(eventKey, JSON.stringify(events.slice(-100)), { expirationTtl: 60 * 60 * 24 * 7 });
+  } catch {
+    // Observability must never take down a successful agent request.
+  }
+}
+
+export async function groqRequest(env, payload, options = {}) {
+  const fetcher = options.fetchImpl || fetch;
+  const wait = options.sleepImpl || sleep;
+  const attempts = options.maxAttempts || MAX_ATTEMPTS;
+  const operation = options.operation || "chat";
+  let lastError;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const started = Date.now();
+    try {
+      const response = await fetcher(GROQ_URL, {
+        method: "POST",
+        headers: {
+          "Authorization": "Bearer " + env.GROQ_API_KEY,
+          "Content-Type": "application/json",
+          "User-Agent": "AsterPersonalAgent/1.0"
+        },
+        body: JSON.stringify(payload)
+      });
+      const latencyMs = Date.now() - started;
+      const transient = [408, 409, 425, 429, 500, 502, 503, 504].includes(response.status);
+      if (response.ok || !transient || attempt === attempts - 1) {
+        await recordMetric(env, { operation, status: response.status, ok: response.ok, latencyMs, retry: attempt > 0 });
+        return response;
+      }
+      const delay = await retryDelay(response, attempt);
+      if (delay > MAX_AUTOMATIC_WAIT_MS) {
+        await recordMetric(env, { operation, status: response.status, ok: false, latencyMs, retry: attempt > 0 });
+        return response;
+      }
+      await recordMetric(env, { operation, status: response.status, ok: false, latencyMs, retry: true });
+      await wait(delay);
+    } catch (error) {
+      lastError = error;
+      const latencyMs = Date.now() - started;
+      await recordMetric(env, { operation, status: 0, ok: false, latencyMs, retry: attempt > 0 });
+      if (attempt === attempts - 1) throw error;
+      await wait(Math.min(500 * (2 ** attempt), MAX_AUTOMATIC_WAIT_MS));
+    }
+  }
+  throw lastError || new Error("Groq request failed.");
+}
+
+export async function cachedJson(env, key, ttlSeconds, loader) {
+  const cacheKey = "cache:" + key;
+  try {
+    const cached = await env.ASTER_MEMORY.get(cacheKey, "json");
+    if (cached && cached.expiresAt > Date.now()) return { value: cached.value, cached: true };
+  } catch {}
+  const value = await loader();
+  try {
+    await env.ASTER_MEMORY.put(cacheKey, JSON.stringify({ value, expiresAt: Date.now() + ttlSeconds * 1000 }), { expirationTtl: ttlSeconds });
+  } catch {}
+  return { value, cached: false };
+}
+
+export async function readOperationalMetrics(env) {
+  const day = new Date().toISOString().slice(0, 10);
+  const [metrics, events] = await Promise.all([
+    env.ASTER_MEMORY.get("ops:metrics:" + day, "json"),
+    env.ASTER_MEMORY.get("ops:events:" + day, "json")
+  ]);
+  return { date: day, metrics: metrics || { requests: 0, successes: 0, errors: 0, rateLimits: 0, retries: 0, averageLatencyMs: 0 }, recentEvents: events || [] };
+}
