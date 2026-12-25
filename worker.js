@@ -529,10 +529,12 @@ $("briefing").addEventListener("click",async()=>{
   try{
     const r=await fetch("/nba/research",{method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:"{}"});
     const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not complete NBA research.");
-    const raw="NBA FanDuel research · "+new Date(d.briefing.createdAt).toLocaleString()+"\\n\\n"+d.briefing.content;
-    el.textContent="";const re=/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g;let last=0,match;
-    while((match=re.exec(raw))){el.appendChild(document.createTextNode(raw.slice(last,match.index)));try{const parsedUrl=new URL(match[2]);if(parsedUrl.protocol==="https:"||parsedUrl.protocol==="http:"){const a=document.createElement("a");a.textContent=match[1];a.href=parsedUrl.href;a.target="_blank";a.rel="noopener noreferrer";a.style.color="#a9c7ff";a.style.textDecoration="underline";el.appendChild(a);}else{el.appendChild(document.createTextNode(match[0]));}}catch{el.appendChild(document.createTextNode(match[0]));}last=re.lastIndex;}
-    el.appendChild(document.createTextNode(raw.slice(last)));$("status").textContent="NBA research complete";
+    const created=Date.parse(d?.briefing?.createdAt||"");
+    const stamp=Number.isFinite(created)?new Date(created).toISOString():"time unavailable";
+    const raw="NBA FanDuel research · "+stamp+"\\n\\n"+String(d?.briefing?.content||"");
+    // Plain-text display keeps a successful report independent of citation URL parsing.
+    el.textContent=raw;
+    $("status").textContent="NBA research complete";
   }catch(e){el.textContent="NBA research failed: "+e.message;$("status").textContent="Research failed";}
   finally{$("briefing").disabled=false;}
 });
