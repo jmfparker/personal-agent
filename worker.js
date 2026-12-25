@@ -272,6 +272,7 @@ async function runNbaResearch(env) {
       const intro = pickSections.shift();
       const allowed = scheduleVerified ? officialSchedule.filter(game => game.status === "upcoming") : [];
       const accepted = [];
+      const rejectedReasons = [];
       for (const section of pickSections) {
         const gameLine = (section.match(/^Game:\\s*(.+)$/im) || [])[1] || "";
         const matchupText = gameLine.toLowerCase();
@@ -282,18 +283,30 @@ async function runNbaResearch(env) {
           const homeMatch = homeTokens.some(token => token.length >= 3 && matchupText.includes(token));
           return awayMatch && homeMatch;
         });
-        if (matchedGame) accepted.push(section);
+        if (!matchedGame) {
+          rejectedReasons.push("schedule");
+          continue;
+        }
+        // Eligible game/player does not make a wager valuable: require a supported edge.
+        const valueLine = (section.match(/^Value:\\s*(.+)$/im) || [])[1] || "";
+        const noEdge = /edge unclear|unclear edge|negative edge|no (?:clear )?edge|below (?:the )?(?:break-even|implied)|less than (?:the )?(?:break-even|implied)|not reliably estimated|speculative|negative or very small/i.test(valueLine);
+        if (!valueLine || noEdge) {
+          rejectedReasons.push("value");
+          continue;
+        }
+        accepted.push(section);
       }
       if (accepted.length !== pickSections.length) {
-        reportText = intro + accepted.join("");
         const rejected = pickSections.length - accepted.length;
         if (!accepted.length) {
-          reportText = "NO VERIFIED PICKS. The final schedule safety check rejected " + rejected +
-            " candidate(s): their matchup could not be matched to an officially upcoming NBA game at " + stamp +
-            ". No pick is being recommended.\n\n" + reportText;
+          const valueRejected = rejectedReasons.includes("value");
+          reportText = "NO VERIFIED PICKS. " + rejected + " candidate(s) were reviewed, but none passed both schedule verification and the value/edge requirement. " +
+            (valueRejected ? "Candidates with negative, unclear, or unsupported value are excluded rather than displayed as picks. " : "") +
+            "No pick is being recommended.\n\nSchedule source: " + scheduleSource + ". Upcoming games: " +
+            allowed.map(game => game.away + " at " + game.home + " (" + game.tipEastern + ")").join("; ") + ".";
         } else {
-          reportText += "\n\nSchedule safety check: " + rejected +
-            " candidate(s) were removed because their matchup was not verified as upcoming on the official NBA scoreboard.";
+          reportText = intro + accepted.join("") + "\n\n" + rejected +
+            " candidate(s) were excluded because they failed schedule or value verification.";
         }
       }
     } else if (!scheduleVerified) {
