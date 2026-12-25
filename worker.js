@@ -1,7 +1,7 @@
 import { groqRequest, cachedJson, readOperationalMetrics } from "./runtime.js";
 import { handleStudio } from "./app-builder.js";
 import { handleDevTools, handlePythonCallback } from "./devtools.js";
-import { parseCandidateJson, validateCandidateAgainstSchedule, findRosterPlayerId, normalizeTeam } from "./nba-data.js";
+import { parseCandidateJson, validateCandidateAgainstSchedule, findRosterPlayerId, normalizeTeam, extractRecentGameLog } from "./nba-data.js";
 const MODEL = "openai/gpt-oss-20b";
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const DEFAULT_AGENT_SETTINGS = { autoWorkEnabled: true, maxRunsPerHour: 60, maxRunsPerDay: 60, dailyTokenBudget: 10000000, cooldownUntil: null };
@@ -293,8 +293,8 @@ async function runNbaResearch(env) {
         const statsResponse = await fetch(statsSourceUrl, { headers: { "Accept": "application/json", "User-Agent": "Mozilla/5.0 (compatible; AsterStatsCheck/1.0)" }, signal: AbortSignal.timeout(7000) });
         if (!statsResponse.ok) throw new Error("ESPN player game-log HTTP " + statsResponse.status);
         const statsData = await statsResponse.json();
-        const statsJson = JSON.stringify(statsData);
-        if (!statsData || statsJson.length < 100) throw new Error("ESPN player game-log returned no usable data");
+        const recentGames = extractRecentGameLog(statsData, 15);
+        if (recentGames.length < 10) throw new Error("ESPN game-log has fewer than 10 usable recent regular/postseason games");
         if (!injuryCache.has(team)) {
           injuryCache.set(team, (async () => {
             const url = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/" + encodeURIComponent(teamId) + "/injuries";
@@ -305,7 +305,7 @@ async function runNbaResearch(env) {
           })());
         }
         const injuryEvidence = await injuryCache.get(team);
-        candidateValidation.push({ accepted: true, candidate: { fullName: String(candidate.fullName).trim(), team, opponent: scheduleCheck.opponent, gameDate: String(candidate.gameDate), propCategory: String(candidate.propCategory).trim(), reason: String(candidate.reason || "").slice(0, 400), rosterSourceUrl: rosterResult.url, rosterSourceUpdatedAt: stamp, statsSourceUrl, statsSourceUpdatedAt: stamp, recentStatsSummary: statsJson.slice(0, 1400), injurySourceUrl: injuryEvidence.url, injuryFetchedAt: stamp, injuryReportAvailable: injuryEvidence.available, injuryReportData: injuryEvidence.available ? JSON.stringify(injuryEvidence.data).slice(0, 900) : injuryEvidence.reason, scheduledGame: { away: scheduleCheck.game.away, home: scheduleCheck.game.home, tipUtc: scheduleCheck.game.tipUtc } } });
+        candidateValidation.push({ accepted: true, candidate: { fullName: String(candidate.fullName).trim(), team, opponent: scheduleCheck.opponent, gameDate: String(candidate.gameDate), propCategory: String(candidate.propCategory).trim(), reason: String(candidate.reason || "").slice(0, 400), rosterSourceUrl: rosterResult.url, rosterSourceUpdatedAt: stamp, statsSourceUrl, statsSourceUpdatedAt: stamp, recentStatsSummary: JSON.stringify(recentGames), injurySourceUrl: injuryEvidence.url, injuryFetchedAt: stamp, injuryReportAvailable: injuryEvidence.available, injuryReportData: injuryEvidence.available ? JSON.stringify(injuryEvidence.data).slice(0, 900) : injuryEvidence.reason, scheduledGame: { away: scheduleCheck.game.away, home: scheduleCheck.game.home, tipUtc: scheduleCheck.game.tipUtc } } });
       } catch (error) { candidateValidation.push({ player: candidate.fullName, accepted: false, reason: "current roster or ESPN game-log verification failed: " + String(error?.message || error).slice(0, 140) }); }
     }
     const verifiedCandidates = candidateValidation.filter(item => item.accepted).map(item => item.candidate);
