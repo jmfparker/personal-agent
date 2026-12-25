@@ -249,8 +249,10 @@ async function enableNotifications(){
   if(!("serviceWorker" in navigator)||!("PushManager" in window)||!("Notification" in window))throw new Error("This browser does not support web push. Open Aster from its Home Screen icon.");
   const permission=await Notification.requestPermission();if(permission!=="granted")throw new Error("Notification permission was not granted.");
   const registration=await navigator.serviceWorker.register("/sw.js");
-  let subscription=await registration.pushManager.getSubscription();
-  if(!subscription)subscription=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:Uint8Array.from(atob("BIG7253_llKpxvy75c__ZJkv9G0Fm2pC1QBBancY__9Pa8MwYa3QM-DTH8ansKOArF7k7nTd-3yuK5ja4qifBJ8".replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-"BIG7253_llKpxvy75c__ZJkv9G0Fm2pC1QBBancY__9Pa8MwYa3QM-DTH8ansKOArF7k7nTd-3yuK5ja4qifBJ8".length%4)%4)),c=>c.charCodeAt(0))});
+  const previous=await registration.pushManager.getSubscription();
+  if(previous)await previous.unsubscribe();
+  const applicationServerKey=Uint8Array.from(atob("BIG7253_llKpxvy75c__ZJkv9G0Fm2pC1QBBancY__9Pa8MwYa3QM-DTH8ansKOArF7k7nTd-3yuK5ja4qifBJ8".replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-"BIG7253_llKpxvy75c__ZJkv9G0Fm2pC1QBBancY__9Pa8MwYa3QM-DTH8ansKOArF7k7nTd-3yuK5ja4qifBJ8".length%4)%4)),c=>c.charCodeAt(0));
+  const subscription=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey});
   const response=await fetch("/push/subscription",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify(subscription.toJSON())});
   const data=await response.json();if(!response.ok)throw new Error(data.error||"Could not save notification subscription.");
   const test=await fetch("/push/test",{method:"POST",headers:{"Authorization":"Bearer "+token}});
