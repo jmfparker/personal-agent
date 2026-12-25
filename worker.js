@@ -176,15 +176,14 @@ async function runNbaResearch(env) {
       return prefix + (odds > 0 ? "+" : "") + odds + " · " + implied.toFixed(1) + "% break-even";
     });
 
-    stage = "save research report";
+    stage = "return research report";
     const report = { content: reportText, createdAt: new Date().toISOString(), date, researchPasses: 3, method: "three_pass_live_research_with_cross_validation" };
-    await env.ASTER_MEMORY.put("nba-pick:latest", JSON.stringify(report), { expirationTtl: 604800 });
-    await env.ASTER_MEMORY.put("nba-pick:status", JSON.stringify({
-      status: "success", createdAt: report.createdAt, source: "on_demand",
-      picksRequested: 3, researchPasses: 3, providerApi: "chat_completions",
-      validation: "cross_validated_player_team_game_time_market_and_deterministic_odds_math"
-    }), { expirationTtl: 604800 });
-    await appendActivity(env, { type: "nba_research", summary: "Completed three-pass NBA/FanDuel research with cross-validated player-team, schedule, tip-time, injury and market checks plus deterministic odds conversion." });
+    // KV is best-effort: never discard a completed live report because the daily write quota is exhausted.
+    try {
+      await env.ASTER_MEMORY.put("nba-pick:latest", JSON.stringify(report), { expirationTtl: 604800 });
+    } catch (saveError) {
+      console.error("NBA report could not be cached in KV:", String(saveError?.message || saveError).slice(0, 180));
+    }
     return report;
   } catch (error) {
     const name = String(error?.name || "Error").slice(0, 60);
@@ -703,15 +702,18 @@ export default {
     ctx.waitUntil((async () => {
       if (!env.ASTER_MEMORY) return;
       const scheduledAt = new Date(controller.scheduledTime);
-      await env.ASTER_MEMORY.put("ops:heartbeat", JSON.stringify({ at: scheduledAt.toISOString(), event: "heartbeat" }), { expirationTtl: 259200 });
+      // A minute-by-minute cron must not consume the KV free-tier write quota.
+      // A 15-minute heartbeat is sufficient for health monitoring.
+      if (scheduledAt.getUTCMinutes() % 15 === 0) {
+        try { await env.ASTER_MEMORY.put("ops:heartbeat", JSON.stringify({ at: scheduledAt.toISOString(), event: "heartbeat" }), { expirationTtl: 259200 }); } catch {}
+      }
       // The Worker cron runs every minute. Execute one opted-in task on each tick.
       const tasks = await env.ASTER_MEMORY.get("tasks:main", "json") || [];
       const pendingAutoTasks = tasks.filter(task => task.autoRun === true && !task.done && Array.isArray(task.steps) && task.steps.some(step => !step.done));
       console.log(JSON.stringify({ event: "aster_heartbeat", scheduledAt: scheduledAt.toISOString(), pendingAutoTasks: pendingAutoTasks.length }));
       if (!env.GROQ_API_KEY) return;
-      const runKey = "ops:auto-work:" + scheduledAt.toISOString().slice(0, 16);
-      if (await env.ASTER_MEMORY.get(runKey)) return;
-      await env.ASTER_MEMORY.put(runKey, scheduledAt.toISOString(), { expirationTtl: 7200 });
+      // Cloudflare invokes each scheduled event once; a per-minute KV idempotency key
+      // would waste 1,440 writes/day and is unnecessary here.
       await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ status: "running", startedAt: scheduledAt.toISOString(), pendingAutoTasks: pendingAutoTasks.length, taskId: null }), { expirationTtl: 259200 });
       // NBA research now runs only when requested from the NBA Research button or chat.
       // Cost controls: pause switch, rolling cooldown, per-hour/day run ceilings, and a daily token budget.
@@ -809,8 +811,15 @@ export default {
           }
         } else {
           const idle = { status: "idle", message: "No opted-in tasks with unfinished planned steps.", createdAt: new Date().toISOString() };
-          await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify(idle), { expirationTtl: 259200 });
-          await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ ...idle, finishedAt: new Date().toISOString(), pendingAutoTasks: 0 }), { expirationTtl: 259200 });
+          // Only persist idle transitions, not the same idle status every minute.
+          const previousAuto = await env.ASTER_MEMORY.get("tasks:auto-run-status", "json");
+          if (previousAuto?.status !== "idle") {
+            try { await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify(idle), { expirationTtl: 259200 }); } catch {}
+          }
+          const previousScheduled = await env.ASTER_MEMORY.get("ops:scheduled-status", "json");
+          if (previousScheduled?.status !== "idle") {
+            try { await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ ...idle, finishedAt: new Date().toISOString(), pendingAutoTasks: 0 }), { expirationTtl: 259200 }); } catch {}
+          }
         }
       } catch (error) {
         const failure = "Scheduled task processing failed: " + String(error?.message || error).slice(0,300);
