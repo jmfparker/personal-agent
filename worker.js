@@ -250,6 +250,10 @@ function renderTasks(){
   const work=document.createElement("button");work.type="button";work.textContent="Work";work.disabled=!!task.done||!Array.isArray(task.steps)||!task.steps.some(step=>!step.done);work.addEventListener("click",()=>runTask(task.id));
   const del=document.createElement("button");del.type="button";del.textContent="Delete";del.addEventListener("click",()=>deleteTask(task.id));
   row.append(check,label,plan,work,del);list.appendChild(row);
+  const autoLine=document.createElement("label");autoLine.style.cssText="display:flex;align-items:center;gap:8px;margin:0 0 8px 28px;font-size:13px;color:#b8c1ce";
+  const autoBox=document.createElement("input");autoBox.type="checkbox";autoBox.checked=!!task.autoRun;autoBox.disabled=!!task.done||!Array.isArray(task.steps)||!task.steps.some(step=>!step.done);autoBox.addEventListener("change",()=>updateTask(task.id,{autoRun:autoBox.checked}));
+  const autoText=document.createElement("span");autoText.textContent="Auto-work daily (Aster runs this task during its daily scheduled check)";
+  autoLine.append(autoBox,autoText);list.appendChild(autoLine);
   if(task.lastRun){const output=document.createElement("div");output.style.cssText="margin:0 0 8px 28px;padding:10px 12px;border-left:2px solid #3c9b68;background:#14251d;border-radius:8px;color:#d8e9dd;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere";const heading=document.createElement("strong");heading.textContent="Aster's latest work · "+new Date(task.lastRunAt||Date.now()).toLocaleString();output.appendChild(heading);output.appendChild(document.createTextNode("\\n"+task.lastRun));list.appendChild(output);}
   if(Array.isArray(task.steps)&&task.steps.length){
    const steps=document.createElement("div");steps.style.cssText="margin:0 0 8px 28px;padding:8px 12px;border-left:2px solid #596273;display:flex;flex-direction:column;gap:7px";
@@ -357,6 +361,58 @@ export default {
         }
       } catch (error) {
         await env.ASTER_MEMORY.put("briefing:status", JSON.stringify({ status: "error", message: "The scheduled research run failed.", createdAt: new Date().toISOString() }));
+      }
+
+      // Process one explicitly opted-in task per daily run to control cost and execution time.
+      try {
+        const tasks = await env.ASTER_MEMORY.get("tasks:main", "json") || [];
+        const eligible = tasks.filter(task => task.autoRun === true && !task.done && Array.isArray(task.steps) && task.steps.some(step => !step.done));
+        eligible.sort((a,b) => String(a.lastAutoRunAt || a.createdAt || "").localeCompare(String(b.lastAutoRunAt || b.createdAt || "")));
+        const task = eligible[0];
+        if (task) {
+          const pending = task.steps.map((step,index)=>({ ...step,index })).filter(step=>!step.done).slice(0,3);
+          const profile = await env.ASTER_MEMORY.get("profile:main") || "";
+          const response = await groqRequest(env, {
+            method: "POST",
+            headers: { "Authorization": "Bearer " + env.GROQ_API_KEY, "Content-Type": "application/json", "User-Agent": "AsterPersonalAgent/1.0" },
+            body: JSON.stringify({
+              model: MODEL,
+              messages: [
+                { role: "system", content: "You are Aster's read-only autonomous task worker. Actually execute the supplied steps through research, analysis, calculations, comparisons, and drafting. Use browser search when current facts are needed. Work on at most three steps in this pass. Give concrete findings, outputs, and direct source URLs. Never claim a step is complete merely because you described it. Do not send messages, access private accounts, spend money, purchase, delete, modify external systems, or take consequential actions. Such steps must be marked as waiting for user approval. Be honest about failures and uncertainty. Produce a concise report organized by step." },
+                { role: "user", content: "Task: " + task.text + "\\nPending steps:\\n" + pending.map(step=>(step.index+1)+". "+step.text).join("\\n") + (profile ? "\\nRelevant saved context: " + profile : "") + (task.lastRun ? "\\nPrevious work; avoid repetition:\\n" + task.lastRun.slice(0,4000) : "") }
+              ],
+              tools: [{ type: "browser_search" }],
+              tool_choice: "auto",
+              reasoning_effort: "low",
+              max_completion_tokens: 1800,
+              temperature: 0.2
+            })
+          });
+          if (!response.ok) {
+            await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "error", taskId: task.id, taskText: task.text, message: "Scheduled task work could not complete (HTTP " + response.status + ").", createdAt: new Date().toISOString() }));
+          } else {
+            const data = await response.json();
+            const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+            if (typeof content === "string" && content.trim()) {
+              const current = await env.ASTER_MEMORY.get("tasks:main", "json") || [];
+              const latest = current.find(item => item.id === task.id);
+              if (latest && latest.autoRun && !latest.done) {
+                latest.lastRun = content.trim().slice(0,10000);
+                latest.lastRunAt = new Date().toISOString();
+                latest.lastAutoRunAt = latest.lastRunAt;
+                latest.status = "awaiting_review";
+                await env.ASTER_MEMORY.put("tasks:main", JSON.stringify(current));
+              }
+              await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "success", taskId: task.id, taskText: task.text, createdAt: new Date().toISOString() }));
+            } else {
+              await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "error", taskId: task.id, taskText: task.text, message: "Scheduled worker returned no usable report.", createdAt: new Date().toISOString() }));
+            }
+          }
+        } else {
+          await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "idle", message: "No opted-in tasks with unfinished planned steps.", createdAt: new Date().toISOString() }));
+        }
+      } catch {
+        await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "error", message: "Scheduled task processing failed.", createdAt: new Date().toISOString() }));
       }
     })());
   },
@@ -512,7 +568,11 @@ export default {
               const task = next.find(item => item.id === body.id);
               if (!task) return Response.json({ error: "Task not found." }, { status: 404 });
               if (Number.isInteger(body.stepIndex) && typeof body.stepDone === "boolean" && Array.isArray(task.steps) && task.steps[body.stepIndex]) task.steps[body.stepIndex].done = body.stepDone;
-              else if (typeof body.done === "boolean") task.done = body.done;
+              else if (typeof body.autoRun === "boolean") {
+                if (body.autoRun && (!Array.isArray(task.steps) || !task.steps.some(step => !step.done))) return Response.json({ error: "Plan the task and leave at least one step unfinished before enabling daily work." }, { status: 400 });
+                task.autoRun = body.autoRun;
+              }
+              else if (typeof body.done === "boolean") { task.done = body.done; if (body.done) task.autoRun = false; }
               else return Response.json({ error: "A valid task or step update is required." }, { status: 400 });
             }
           }
