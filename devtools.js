@@ -118,7 +118,7 @@ export async function handleDevTools(request,env,url) {
       });
       const generated=await groq(env,[
         {role:"system",content:"You are Aster's cautious self-maintenance engineer. Propose a focused source-code improvement. Return JSON {files:[...],summary:string}. For ordinary files, each entry is {path,content} with complete replacement text. For worker.js, return {path,find,replace}; find must be a short exact unique substring from the supplied context and replace is its replacement. Preserve unrelated behavior. Add or update tests when appropriate. Never introduce secrets, external side effects, hidden telemetry, automatic deployment, or safety bypasses. Do not alter authentication or production secrets. The result will be committed to a separate branch and opened as a pull request; it will not deploy automatically."},
-        {role:"user",content:"Improvement request:\n"+instruction+"\n\nCurrent source files:\n"+JSON.stringify(sources.map(({path,content})=>({path,content})))}
+        {role:"user",content:"Improvement request:\n"+instruction+"\n\nCurrent source files:\n"+JSON.stringify(modelSources.map(({path,mode,content})=>({path,mode,content})))}
       ],7000,"self_improvement");
       if(!Array.isArray(generated.files)||!generated.files.length||generated.files.length>2)throw new Error("The proposed file set was invalid.");
       const changes=generated.files.map(f=>{
