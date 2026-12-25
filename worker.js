@@ -1,7 +1,7 @@
 import { groqRequest, cachedJson, readOperationalMetrics } from "./runtime.js";
 import { handleStudio } from "./app-builder.js";
 import { handleDevTools, handlePythonCallback } from "./devtools.js";
-import { parseCandidateJson, validateCandidateAgainstSchedule, findRosterPlayerId, normalizeTeam, extractRecentGameLog, calculateEmpiricalHitRate, marketCategoryMatches, normalizePlayerName } from "./nba-data.js";
+import { parseCandidateJson, parseCandidateAuditJson, validateCandidateAgainstSchedule, findRosterPlayerId, normalizeTeam, extractRecentGameLog, calculateEmpiricalHitRate, marketCategoryMatches, normalizePlayerName } from "./nba-data.js";
 const MODEL = "openai/gpt-oss-20b";
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const DEFAULT_AGENT_SETTINGS = { autoWorkEnabled: true, maxRunsPerHour: 60, maxRunsPerDay: 60, dailyTokenBudget: 10000000, cooldownUntil: null };
@@ -315,11 +315,56 @@ async function runNbaResearch(env) {
     if (verifiedCandidates.length) {
     // Run the market audit only against the code-validated candidate list.
     passes.push(await searchPass("availability", [
-      "INJURIES / LIVE MARKET / CANDIDATE-BY-CANDIDATE VERIFICATION: Audit EVERY named candidate in the player dossier below, not just one. If more than 10, audit the first 10 and explicitly list any not reached. For each candidate output a separate numbered row with player, current team, exact matchup/date, prop market, FanDuel line, American odds, source explicitly identifying FanDuel, source update timestamp, injury status/report timestamp, and PASS or FAIL. Never silently omit a candidate. Search FanDuel directly and reputable odds boards explicitly labeling FanDuel; do not substitute another sportsbook. A candidate is verified only when player, matchup, game date, market, line, American odds, explicit FanDuel label, current timestamp and injury status are all verified. Injury status must come from a current official NBA/team injury report or an authoritative current status feed; absence from a report is UNKNOWN, never ACTIVE. Include the injury report's publication/update timestamp. If the report cannot establish a player's status, mark injury_status_unverified and FAIL. State exact missing/mismatched fields for every FAIL. Do not count snippets as evidence. Exclude live, completed or uncertain games. Aim to audit at least 10 candidates when the dossier contains them. Include every audit row even if none pass. Totals and failure counts must exactly match the rows; never guess.\n\nDETERMINISTIC SCHEDULE:\n" + scheduleAuthority + "\n\nPLAYER CANDIDATE DOSSIER (audit every candidate):\n" + passes[1] + "\n\nSLATE RESEARCH:\n" + passes[0],
+      "INJURIES / LIVE MARKET / CANDIDATE-BY-CANDIDATE VERIFICATION: Audit EVERY named candidate in the player dossier below, not just one. If more than 10, audit the first 10 and explicitly list any not reached. For each candidate output a separate numbered row with player, current team, exact matchup/date, prop market, FanDuel line, American odds, source explicitly identifying FanDuel, source update timestamp, injury status/report timestamp, and PASS or FAIL. Never silently omit a candidate. Search FanDuel directly and reputable odds boards explicitly labeling FanDuel; do not substitute another sportsbook. A candidate is verified only when player, matchup, game date, market, line, American odds, explicit FanDuel label, current timestamp and injury status are all verified. Injury status must come from a current official NBA/team injury report or an authoritative current status feed; absence from a report is UNKNOWN, never ACTIVE. Include the injury report's publication/update timestamp. If the report cannot establish a player's status, mark injury_status_unverified and FAIL. State exact missing/mismatched fields for every FAIL. Do not count snippets as evidence. Finish with exactly one machine-readable line: CANDIDATE_AUDIT_JSON: {"results":[{"fullName":"exact candidate name","result":"PASS or FAIL","market":"prop label","line":"numeric line","americanOdds":"signed American odds","sourceName":"FanDuel or explicitly FanDuel-labeled source","fanduelSourceUrl":"https URL","sourceUpdatedAt":"ISO timestamp","injuryStatus":"explicit status, never inferred from absence","injuryReportUpdatedAt":"ISO timestamp","failureReasons":["reason"]}]}. Include exactly one result row per supplied candidate; never invent or omit rows. Exclude live, completed or uncertain games. Aim to audit at least 10 candidates when the dossier contains them. Include every audit row even if none pass. Totals and failure counts must exactly match the rows; never guess.\n\nDETERMINISTIC SCHEDULE:\n" + scheduleAuthority + "\n\nPLAYER CANDIDATE DOSSIER (audit every candidate):\n" + passes[1] + "\n\nSLATE RESEARCH:\n" + passes[0],
       "FANDUEL_CANDIDATES_CHECKED equals individually audited candidate rows. FANDUEL_MARKETS_VERIFIED equals rows marked PASS. FANDUEL_MARKETS_UNVERIFIED equals rows marked FAIL. Each candidate counts once. FANDUEL_FAILURE_COUNTS categories: direct_access_blocked, no_explicit_fanduel_source, missing_line, missing_odds, missing_timestamp, stale_or_mismatched, injury_status_unverified. A failed candidate may contribute to multiple reason counts. If search cannot verify a field, mark FAIL and explain exactly which field/source failed."
     ].join(" "), 4200));
     } else {
       passes.push("FANDUEL_CANDIDATES_CHECKED: 0\nFANDUEL_MARKETS_VERIFIED: 0\nFANDUEL_MARKETS_UNVERIFIED: 0\nNo candidates passed deterministic schedule, roster, and source-evidence validation. No market lookup was attempted.\nCandidate validation audit: " + JSON.stringify(candidateValidation.map(({candidate, ...item}) => item)));
+    }
+
+    if (verifiedCandidates.length) {
+      const rawAvailability = String(passes[2] || "");
+      const proposedAudit = parseCandidateAuditJson(rawAvailability);
+      const nowMs = now.getTime();
+      const freshTimestamp = value => { const ms = Date.parse(value || ""); return Number.isFinite(ms) && ms <= nowMs + 5 * 60 * 1000 && nowMs - ms <= 24 * 60 * 60 * 1000; };
+      const normalizedAudit = verifiedCandidates.map(candidate => {
+        const matches = proposedAudit.filter(row => normalizePlayerName(row.fullName) === normalizePlayerName(candidate.fullName));
+        const row = matches.length === 1 ? matches[0] : null;
+        const reasons = [...(Array.isArray(row?.failureReasons) ? row.failureReasons.map(String) : [])];
+        if (matches.length !== 1) reasons.push(matches.length ? "duplicate audit rows" : "candidate audit row missing");
+        if (String(row?.result || "").toUpperCase() !== "PASS") reasons.push("model audit did not mark PASS");
+        if (!row?.market || !marketCategoryMatches(candidate.propCategory, row.market)) reasons.push("prop market missing or does not match candidate category");
+        if (!/^\d+(?:\.\d+)?$/.test(String(row?.line || ""))) reasons.push("FanDuel line missing or invalid");
+        if (!/^[+-]\d{2,5}$/.test(String(row?.americanOdds || "")) || Number(row?.americanOdds) === 0) reasons.push("American odds missing or invalid");
+        if (!/fanduel/i.test(String(row?.sourceName || ""))) reasons.push("source does not explicitly identify FanDuel");
+        try { const url = new URL(String(row?.fanduelSourceUrl || "")); if (url.protocol !== "https:") reasons.push("FanDuel source URL is not HTTPS"); } catch { reasons.push("FanDuel source URL missing or invalid"); }
+        if (!freshTimestamp(row?.sourceUpdatedAt)) reasons.push("FanDuel market timestamp missing, stale, or invalid");
+        if (!row?.injuryStatus || /unknown|not listed|unavailable|unverified/i.test(String(row.injuryStatus))) reasons.push("injury status not explicitly verified");
+        if (!freshTimestamp(row?.injuryReportUpdatedAt)) reasons.push("injury report timestamp missing, stale, or invalid");
+        const uniqueReasons = [...new Set(reasons)];
+        return { fullName: candidate.fullName, result: uniqueReasons.length ? "FAIL" : "PASS", market: row?.market || null, line: row?.line || null, americanOdds: row?.americanOdds || null, sourceName: row?.sourceName || null, fanduelSourceUrl: row?.fanduelSourceUrl || null, sourceUpdatedAt: row?.sourceUpdatedAt || null, injuryStatus: row?.injuryStatus || "UNKNOWN", injuryReportUpdatedAt: row?.injuryReportUpdatedAt || null, failureReasons: uniqueReasons };
+      });
+      const verifiedCount = normalizedAudit.filter(row => row.result === "PASS").length;
+      const failureCount = key => normalizedAudit.filter(row => row.failureReasons.some(reason => {
+        const value = reason.toLowerCase();
+        return key === "direct_access_blocked" ? /access blocked|http 403|http 429/.test(value) :
+          key === "no_explicit_fanduel_source" ? /source does not explicitly identify|source url/.test(value) :
+          key === "missing_line" ? /line missing/.test(value) :
+          key === "missing_odds" ? /odds missing/.test(value) :
+          key === "missing_timestamp" ? /timestamp missing|stale|invalid/.test(value) :
+          key === "stale_or_mismatched" ? /mismatch|duplicate|missing/.test(value) :
+          key === "injury_status_unverified" ? /injury/.test(value) : false;
+      })).length;
+      passes[2] = "CANDIDATE_AUDIT_JSON: " + JSON.stringify({ results: normalizedAudit }) +
+        "\nFANDUEL_CANDIDATES_CHECKED: " + verifiedCandidates.length +
+        "\nFANDUEL_MARKETS_VERIFIED: " + verifiedCount +
+        "\nFANDUEL_MARKETS_UNVERIFIED: " + (verifiedCandidates.length - verifiedCount) +
+        "\nFANDUEL_FAILURE_COUNTS: direct_access_blocked=" + failureCount("direct_access_blocked") +
+        "; no_explicit_fanduel_source=" + failureCount("no_explicit_fanduel_source") +
+        "; missing_line=" + failureCount("missing_line") + "; missing_odds=" + failureCount("missing_odds") +
+        "; missing_timestamp=" + failureCount("missing_timestamp") + "; stale_or_mismatched=" + failureCount("stale_or_mismatched") +
+        "; injury_status_unverified=" + failureCount("injury_status_unverified") +
+        "\nAudit source: live availability research, normalized and re-validated by Aster code.";
     }
 
     stage = "final analysis from cross-validated evidence";
