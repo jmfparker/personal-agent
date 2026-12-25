@@ -154,7 +154,7 @@ footer{font-size:11px;color:#777e89;text-align:center;padding:0 8px 8px}
 </style>
 </head>
 <body>
-<header><div><div class="brand">Aster</div><div class="status" id="status">Your independent AI assistant</div></div><div style="display:flex;gap:8px"><button id="briefing" type="button">Daily NBA pick</button><button id="tasks" type="button">Tasks</button><button id="memory" type="button">Memory</button><button id="clear" type="button">Clear chat</button></div></header>
+<header><div><div class="brand">Aster</div><div class="status" id="status">Your independent AI assistant</div></div><div style="display:flex;gap:8px"><button id="briefing" type="button">Daily NBA pick</button><button id="system" type="button">System</button><button id="tasks" type="button">Tasks</button><button id="memory" type="button">Memory</button><button id="clear" type="button">Clear chat</button></div></header>
 <main><div id="messages"><div id="intro">I'm Aster.<br>What would you like to work on?</div></div>
 <form id="form"><textarea id="input" rows="1" placeholder="Message Aster..." aria-label="Message Aster"></textarea><button id="send" type="submit">Send</button></form>
 <footer>Your conversation is saved privately so it follows you between sessions.</footer></main>
@@ -174,6 +174,10 @@ footer{font-size:11px;color:#777e89;text-align:center;padding:0 8px 8px}
 <form id="taskForm" style="display:flex;gap:8px;margin:14px 0"><input id="taskInput" maxlength="240" placeholder="Add a task..." required style="min-width:0;flex:1;padding:12px;border-radius:12px;border:1px solid #41444d;background:#15171c;color:white;font-size:16px"><button type="submit">Add</button></form>
 <div id="taskList" style="display:flex;flex-direction:column;gap:9px"></div><div id="taskStatus" style="min-height:18px;color:#b9c7df;font-size:12px;margin-top:10px"></div>
 <div class="memoryActions"><span></span><div class="right"><button id="closeTasks" type="button">Close</button></div></div></div></div>
+<div id="systemPanel" role="dialog" aria-modal="true" aria-labelledby="systemTitle" style="display:none;position:fixed;inset:0;z-index:20;background:#000b;align-items:center;justify-content:center;padding:18px">
+<div class="memorybox"><h2 id="systemTitle">Aster system health</h2><p>Live service checks, usage controls, scheduled activity, and the latest daily performance report.</p>
+<pre id="systemText" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:62vh;overflow:auto;background:#15171c;border:1px solid #41444d;border-radius:12px;padding:13px;font:13px/1.5 ui-monospace,monospace">Loading Aster status...</pre>
+<div class="memoryActions"><button id="refreshSystem" type="button">Refresh</button><div class="right"><button id="closeSystem" type="button">Close</button></div></div></div></div>
 <div id="login"><div class="loginbox"><h1>Talk to Aster</h1><div id="loginStatus" role="status" aria-live="polite" style="display:block;margin:12px 0;padding:12px;border:1px solid #596273;border-radius:8px;color:#fff;background:#252a33">Login page loaded. Waiting for password.</div><p>Enter your private access password to open your chat.</p><form id="loginform"><input id="password" type="password" autocomplete="current-password" placeholder="Access password" required><button type="submit">Unlock Aster</button></form><div id="error"></div><p class="hint">Your password is kept only for this browser session.</p></div></div>
 <script>
 (function(){
@@ -294,6 +298,21 @@ $("tasksPanel").addEventListener("click",e=>{if(e.target===$("tasksPanel"))$("ta
 $("taskForm").addEventListener("submit",async e=>{e.preventDefault();const value=$("taskInput").value.trim();if(!value)return;$("taskInput").value="";try{await addTask(value);}catch(err){$("taskStatus").textContent=err.message;}});
 async function openMemory(){try{$("memoryStatus").textContent="Loading memory...";const r=await fetch("/memory",{headers:{"Authorization":"Bearer "+token}});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load memory.");$("memoryText").value=d.memory||"";$("memoryStatus").textContent=d.memory?"Loaded. Edit any detail you want to change or remove.":"No long-term memory saved yet.";$("memoryPanel").style.display="flex";$("memoryText").focus();}catch(e){$("status").textContent=e.message;}}
 async function saveMemory(){try{$("saveMemory").disabled=true;$("memoryStatus").textContent="Saving...";const r=await fetch("/memory",{method:"PUT",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({memory:$("memoryText").value})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not save memory.");$("memoryText").value=d.memory||"";$("memoryStatus").textContent="Saved successfully.";$("status").textContent="Long-term memory updated";}catch(e){$("memoryStatus").textContent=e.message;}finally{$("saveMemory").disabled=false;}}
+async function loadSystem(){
+  $("systemText").textContent="Checking health and loading the latest report...";
+  try{
+    const headers={"Authorization":"Bearer "+token};
+    const [hr,rr]=await Promise.all([fetch("/health",{headers,cache:"no-store"}),fetch("/report",{headers,cache:"no-store"})]);
+    const health=await hr.json();const report=await rr.json();
+    if(!hr.ok)throw new Error(health.error||"Health check failed.");
+    if(!rr.ok)throw new Error(report.error||"Report could not be loaded.");
+    $("systemText").textContent=JSON.stringify({health,latestDailyReport:report.report||"No daily report has been generated yet."},null,2);
+  }catch(e){$("systemText").textContent="System check failed: "+e.message;}
+}
+$("system").addEventListener("click",()=>{$("systemPanel").style.display="flex";loadSystem();});
+$("refreshSystem").addEventListener("click",loadSystem);
+$("closeSystem").addEventListener("click",()=>$("systemPanel").style.display="none");
+$("systemPanel").addEventListener("click",e=>{if(e.target===$("systemPanel"))$("systemPanel").style.display="none";});
 $("briefing").addEventListener("click",async()=>{
   $("status").textContent="Loading daily NBA pick...";
   try{
@@ -340,6 +359,7 @@ export default {
     ctx.waitUntil((async () => {
       if (!env.ASTER_MEMORY) return;
       const scheduledAt = new Date(controller.scheduledTime);
+      await env.ASTER_MEMORY.put("ops:heartbeat", JSON.stringify({ at: scheduledAt.toISOString(), event: "heartbeat" }), { expirationTtl: 259200 });
       // A lightweight KV-only heartbeat checks the queue every minute.
       // AI work is restricted to four six-hour UTC windows to conserve Groq quota.
       const tasks = await env.ASTER_MEMORY.get("tasks:main", "json") || [];
@@ -347,6 +367,10 @@ export default {
       console.log(JSON.stringify({ event: "aster_heartbeat", scheduledAt: scheduledAt.toISOString(), pendingAutoTasks: pendingAutoTasks.length }));
       const isHeavyRun = scheduledAt.getUTCMinutes() === 0 && [3, 9, 15, 21].includes(scheduledAt.getUTCHours());
       if (!isHeavyRun || !env.GROQ_API_KEY) return;
+      const runKey = "ops:heavy-run:" + scheduledAt.toISOString().slice(0, 13);
+      if (await env.ASTER_MEMORY.get(runKey)) return;
+      await env.ASTER_MEMORY.put(runKey, scheduledAt.toISOString(), { expirationTtl: 7200 });
+      await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ status: "running", startedAt: scheduledAt.toISOString() }), { expirationTtl: 259200 });
       // Generate one NBA betting pick once per day; task checks run every six hours.
       if (scheduledAt.getUTCHours() === 15) {
         const messages = [
@@ -367,10 +391,10 @@ export default {
           const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
           if (typeof content === "string" && content.trim()) {
             await env.ASTER_MEMORY.put("nba-pick:latest", JSON.stringify({ content: content.trim(), createdAt: new Date().toISOString() }));
-            await env.ASTER_MEMORY.put("briefing:status", JSON.stringify({ status: "success", createdAt: new Date().toISOString() }));
+            await env.ASTER_MEMORY.put("nba-pick:status", JSON.stringify({ status: "success", createdAt: new Date().toISOString() }));
           }
         } catch (error) {
-          await env.ASTER_MEMORY.put("briefing:status", JSON.stringify({ status: "error", message: "The scheduled research run failed.", createdAt: new Date().toISOString() }));
+          await env.ASTER_MEMORY.put("nba-pick:status", JSON.stringify({ status: "error", message: "The scheduled research run failed.", createdAt: new Date().toISOString() }));
         }
   
   
@@ -426,6 +450,31 @@ export default {
       } catch {
         await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "error", message: "Scheduled task processing failed.", createdAt: new Date().toISOString() }));
       }
+      // Daily performance report uses saved counters and task outcomes; it costs no AI tokens.
+      if (scheduledAt.getUTCMinutes() === 0 && scheduledAt.getUTCHours() === 15) {
+        try {
+          const day = scheduledAt.toISOString().slice(0, 10);
+          const [m, ts, auto, nba] = await Promise.all([
+            env.ASTER_MEMORY.get("ops:metrics:" + day, "json"), env.ASTER_MEMORY.get("tasks:main", "json"),
+            env.ASTER_MEMORY.get("tasks:auto-run-status", "json"), env.ASTER_MEMORY.get("nba-pick:status", "json")
+          ]);
+          const todays = (ts || []).filter(t => (t.lastRunAt || t.lastAutoRunAt || "").startsWith(day));
+          const report = { date: day, generatedAt: new Date().toISOString(), summary: {
+            aiRequests: m?.requests || 0, successfulRequests: m?.successes || 0, failedRequests: m?.errors || 0,
+            rateLimits: m?.rateLimits || 0, retries: m?.retries || 0, tokensReportedByProvider: m?.totalTokens || 0,
+            averageLatencyMs: m?.averageLatencyMs || 0, tasksWorked: todays.length,
+            tasksAwaitingReview: todays.filter(t => t.status === "awaiting_review").length,
+            pendingAutoTasks: (ts || []).filter(t => t.autoRun === true && !t.done && Array.isArray(t.steps) && t.steps.some(s => !s.done)).length
+          }, latestTaskRun: auto || null, nbaPickStatus: nba || null };
+          await env.ASTER_MEMORY.put("ops:daily-report:" + day, JSON.stringify(report), { expirationTtl: 2592000 });
+          await env.ASTER_MEMORY.put("ops:daily-report:latest", JSON.stringify(report), { expirationTtl: 2592000 });
+          await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ status: "success", completedAt: new Date().toISOString(), reportDate: day }), { expirationTtl: 259200 });
+        } catch {
+          await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ status: "error", message: "Daily report generation failed.", at: new Date().toISOString() }), { expirationTtl: 259200 });
+        }
+      } else {
+        await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ status: "success", completedAt: new Date().toISOString() }), { expirationTtl: 259200 });
+      }
     })());
   },
   async fetch(request, env) {
@@ -452,7 +501,7 @@ export default {
     if (url.pathname === "/diagnostic" && request.method === "GET") {
       return new Response(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aster password check</title><main style="font:16px system-ui;max-width:420px;margin:15vh auto;padding:24px"><h2>Aster password check</h2><p>Enter the same password you use to unlock Aster. It is checked on the server and never displayed or saved by this page.</p><form id="f"><input id="p" type="password" autocomplete="off" required style="box-sizing:border-box;width:100%;padding:12px"><button style="margin-top:12px;padding:10px">Check password</button></form><p id="result"></p></main><script>document.getElementById("f").addEventListener("submit",async e=>{e.preventDefault();const p=document.getElementById("p");const result=document.getElementById("result");const password=p.value;p.value="";result.textContent="Checking...";try{const r=await fetch("/diagnostic",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password})});const d=await r.json();if(!d.matches){result.textContent="NO MATCH: the password entered differs from the deployed secret.";return;}result.textContent="Password matches. Testing Aster's actual login request...";const h=await fetch("/history",{headers:{"Authorization":"Bearer "+password,"Cache-Control":"no-store"}});const body=await h.json().catch(()=>({}));result.textContent=h.status===200?"MATCH + LOGIN API ACCEPTED (HTTP 200). The issue is in the page's login flow.":"MATCH, BUT LOGIN API RETURNED HTTP "+h.status+": "+(body.error||"No error details.");}catch{result.textContent="Check failed. Try again.";}});</script>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
-    if (!["/chat", "/history", "/memory", "/briefing", "/tasks", "/tasks/plan", "/tasks/run", "/metrics"].includes(url.pathname)) return new Response("Not found", { status: 404 });
+    if (!["/chat", "/history", "/memory", "/briefing", "/tasks", "/tasks/plan", "/tasks/run", "/metrics", "/health", "/report"].includes(url.pathname)) return new Response("Not found", { status: 404 });
     if (!env.GROQ_API_KEY || !env.ASTER_ACCESS_PASSWORD || !env.ASTER_MEMORY) {
       const missing = [!env.GROQ_API_KEY && "GROQ_API_KEY", !env.ASTER_ACCESS_PASSWORD && "ASTER_ACCESS_PASSWORD", !env.ASTER_MEMORY && "ASTER_MEMORY KV binding"].filter(Boolean);
       return Response.json({ error: "Aster is not fully configured: " + missing.join(", ") + " missing." }, { status: 503 });
@@ -471,11 +520,33 @@ export default {
         return Response.json({ error: "Could not load operational metrics." }, { status: 500 });
       }
     }
+    if (url.pathname === "/health" && request.method === "GET") {
+      try {
+        const [metrics, heartbeat, scheduledStatus, tasks, pickStatus] = await Promise.all([
+          readOperationalMetrics(env), env.ASTER_MEMORY.get("ops:heartbeat", "json"),
+          env.ASTER_MEMORY.get("ops:scheduled-status", "json"), env.ASTER_MEMORY.get("tasks:main", "json"),
+          env.ASTER_MEMORY.get("nba-pick:status", "json")
+        ]);
+        const now = Date.now();
+        const age = heartbeat?.at ? Math.max(0, now - Date.parse(heartbeat.at)) : null;
+        const pending = (tasks || []).filter(t => t.autoRun === true && !t.done && Array.isArray(t.steps) && t.steps.some(s => !s.done)).length;
+        const stale = age === null || age > 180000;
+        const status = stale ? "degraded" : (metrics.metrics.errors > 0 || metrics.metrics.rateLimits > 0 || scheduledStatus?.status === "error" ? "warning" : "healthy");
+        return Response.json({ status, checkedAt: new Date(now).toISOString(), heartbeat: { lastSeenAt: heartbeat?.at || null, ageSeconds: age === null ? null : Math.round(age / 1000), stale }, scheduled: scheduledStatus || null, pendingAutoTasks: pending, nbaPick: pickStatus || null, usage: metrics.metrics }, { headers: { "cache-control": "no-store" } });
+      } catch { return Response.json({ error: "Could not complete Aster's health check." }, { status: 500 }); }
+    }
+    if (url.pathname === "/report" && request.method === "GET") {
+      try {
+        const day = new Date().toISOString().slice(0, 10);
+        const report = await env.ASTER_MEMORY.get("ops:daily-report:" + day, "json") || await env.ASTER_MEMORY.get("ops:daily-report:latest", "json");
+        return Response.json({ report: report || null }, { headers: { "cache-control": "no-store" } });
+      } catch { return Response.json({ error: "Could not load Aster's daily report." }, { status: 500 }); }
+    }
     if (url.pathname === "/briefing" && request.method === "GET") {
       try {
         const [saved, status] = await Promise.all([
-          env.ASTER_MEMORY.get("briefing:latest", "json"),
-          env.ASTER_MEMORY.get("briefing:status", "json")
+          env.ASTER_MEMORY.get("nba-pick:latest", "json"),
+          env.ASTER_MEMORY.get("nba-pick:status", "json")
         ]);
         return Response.json({ briefing: saved || null, status: status || null });
       } catch {
@@ -781,7 +852,9 @@ export default {
       // or immediately when the user explicitly asks to remember/save/forget something.
       // The existing profile remains available on every turn.
       const explicitMemoryRequest = /\b(remember|save to memory|store this|forget|update my memory|from now on|going forward)\b/i.test(body.message);
-      const userExchangeCount = messages.filter(m => m.role === "user").length;
+      const exchangeKey = "ops:memory-exchanges";
+      const userExchangeCount = Number(await env.ASTER_MEMORY.get(exchangeKey) || "0") + 1;
+      await env.ASTER_MEMORY.put(exchangeKey, String(userExchangeCount));
       if (explicitMemoryRequest || userExchangeCount % 4 === 0) try {
         const currentProfile = await env.ASTER_MEMORY.get(profileKey) || "";
         const memoryResult = await groqRequest(env, {
