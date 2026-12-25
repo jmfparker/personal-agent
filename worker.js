@@ -1,7 +1,7 @@
 import { groqRequest, cachedJson, readOperationalMetrics } from "./runtime.js";
 import { handleStudio } from "./app-builder.js";
 import { handleDevTools, handlePythonCallback } from "./devtools.js";
-import { parseCandidateJson, parseCandidateAuditJson, validateCandidateAgainstSchedule, findRosterPlayerId, normalizeTeam, extractRecentGameLog, calculateEmpiricalHitRate, marketCategoryMatches, normalizePlayerName } from "./nba-data.js";
+import { parseCandidateJson, parseCandidateAuditJson, validateCandidateAgainstSchedule, findRosterPlayerId, normalizeTeam, extractRecentGameLog, calculateEmpiricalHitRate, marketCategoryMatches, normalizePlayerName, isSupportedSportsbook } from "./nba-data.js";
 const MODEL = "openai/gpt-oss-20b";
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const DEFAULT_AGENT_SETTINGS = { autoWorkEnabled: true, maxRunsPerHour: 60, maxRunsPerDay: 60, dailyTokenBudget: 10000000, cooldownUntil: null };
@@ -315,11 +315,11 @@ async function runNbaResearch(env) {
     if (verifiedCandidates.length) {
     // Run the market audit only against the code-validated candidate list.
     passes.push(await searchPass("availability", [
-      "INJURIES / LIVE MARKET / CANDIDATE-BY-CANDIDATE VERIFICATION: Audit EVERY named candidate in the player dossier below, not just one. If more than 10, audit the first 10 and explicitly list any not reached. For each candidate output a separate numbered row with player, current team, exact matchup/date, prop market, FanDuel line, American odds, source explicitly identifying FanDuel, source update timestamp, injury status/report timestamp, and PASS or FAIL. Never silently omit a candidate. Search FanDuel directly and reputable odds boards explicitly labeling FanDuel; do not substitute another sportsbook. A candidate is verified only when player, matchup, game date, market, line, American odds, explicit FanDuel label, current timestamp and injury status are all verified. Injury status must come from a current official NBA/team injury report or an authoritative current status feed; absence from a report is UNKNOWN, never ACTIVE. Include the injury report's publication/update timestamp. If the report cannot establish a player's status, mark injury_status_unverified and FAIL. State exact missing/mismatched fields for every FAIL. Do not count snippets as evidence. Finish with exactly one machine-readable line: CANDIDATE_AUDIT_JSON: one JSON object with a results array; each result must include fullName, result (PASS or FAIL), market, line, americanOdds, sourceName, fanduelSourceUrl, sourceUpdatedAt, injuryStatus, injuryReportSourceUrl (must match the supplied ESPN team-injury endpoint), injuryReportUpdatedAt, and failureReasons.. Include exactly one result row per supplied candidate; never invent or omit rows. Exclude live, completed or uncertain games. Aim to audit at least 10 candidates when the dossier contains them. Include every audit row even if none pass. Totals and failure counts must exactly match the rows; never guess.\n\nDETERMINISTIC SCHEDULE:\n" + scheduleAuthority + "\n\nPLAYER CANDIDATE DOSSIER (audit every candidate):\n" + passes[1] + "\n\nSLATE RESEARCH:\n" + passes[0],
-      "FANDUEL_CANDIDATES_CHECKED equals individually audited candidate rows. FANDUEL_MARKETS_VERIFIED equals rows marked PASS. FANDUEL_MARKETS_UNVERIFIED equals rows marked FAIL. Each candidate counts once. FANDUEL_FAILURE_COUNTS categories: direct_access_blocked, no_explicit_fanduel_source, missing_line, missing_odds, missing_timestamp, stale_or_mismatched, injury_status_unverified. A failed candidate may contribute to multiple reason counts. If search cannot verify a field, mark FAIL and explain exactly which field/source failed."
+      "INJURIES / LIVE MARKET / CANDIDATE-BY-CANDIDATE VERIFICATION: Audit EVERY named candidate in the player dossier below, not just one. If more than 10, audit the first 10 and explicitly list any not reached. For each candidate output a separate numbered row with player, current team, exact matchup/date, prop market, sportsbook line, American odds, named sportsbook, source explicitly identifying that operator, source update timestamp, injury status/report timestamp, and PASS or FAIL. Never silently omit a candidate. Search across supported legal U.S. sportsbooks, including FanDuel, DraftKings, BetMGM, Caesars, bet365, ESPN BET, Fanatics Sportsbook, Hard Rock Bet, BetRivers, Bally Bet, theScore Bet, Circa Sports, SuperBook, and Betfred. Use direct operator pages or reputable odds boards that explicitly label the operator. Availability depends on the user's jurisdiction. A candidate is verified only when player, matchup, game date, market, line, American odds, explicit sportsbook label, current timestamp and injury status are all verified. Injury status must come from a current official NBA/team injury report or an authoritative current status feed; absence from a report is UNKNOWN, never ACTIVE. Include the injury report's publication/update timestamp. If the report cannot establish a player's status, mark injury_status_unverified and FAIL. State exact missing/mismatched fields for every FAIL. Do not count snippets as evidence. Finish with exactly one machine-readable line: CANDIDATE_AUDIT_JSON: one JSON object with a results array; each result must include fullName, result (PASS or FAIL), market, line, americanOdds, sourceName, sportsbookName, sportsbookSourceUrl, sourceUpdatedAt, injuryStatus, injuryReportSourceUrl (must match the supplied ESPN team-injury endpoint), injuryReportUpdatedAt, and failureReasons.. Include exactly one result row per supplied candidate; never invent or omit rows. Exclude live, completed or uncertain games. Aim to audit at least 10 candidates when the dossier contains them. Include every audit row even if none pass. Totals and failure counts must exactly match the rows; never guess.\n\nDETERMINISTIC SCHEDULE:\n" + scheduleAuthority + "\n\nPLAYER CANDIDATE DOSSIER (audit every candidate):\n" + passes[1] + "\n\nSLATE RESEARCH:\n" + passes[0],
+      "SPORTSBOOK_CANDIDATES_CHECKED equals individually audited candidate rows. SPORTSBOOK_MARKETS_VERIFIED equals rows marked PASS. SPORTSBOOK_MARKETS_UNVERIFIED equals rows marked FAIL. Each candidate counts once. SPORTSBOOK_FAILURE_COUNTS categories: direct_access_blocked, no_explicit_sportsbook_source, missing_line, missing_odds, missing_timestamp, stale_or_mismatched, injury_status_unverified. A failed candidate may contribute to multiple reason counts. If search cannot verify a field, mark FAIL and explain exactly which field/source failed."
     ].join(" "), 4200));
     } else {
-      passes.push("FANDUEL_CANDIDATES_CHECKED: 0\nFANDUEL_MARKETS_VERIFIED: 0\nFANDUEL_MARKETS_UNVERIFIED: 0\nNo candidates passed deterministic schedule, roster, and source-evidence validation. No market lookup was attempted.\nCandidate validation audit: " + JSON.stringify(candidateValidation.map(({candidate, ...item}) => item)));
+      passes.push("SPORTSBOOK_CANDIDATES_CHECKED: 0\nSPORTSBOOK_MARKETS_VERIFIED: 0\nSPORTSBOOK_MARKETS_UNVERIFIED: 0\nNo candidates passed deterministic schedule, roster, and source-evidence validation. No market lookup was attempted.\nCandidate validation audit: " + JSON.stringify(candidateValidation.map(({candidate, ...item}) => item)));
     }
 
     if (verifiedCandidates.length) {
@@ -334,24 +334,25 @@ async function runNbaResearch(env) {
         if (matches.length !== 1) reasons.push(matches.length ? "duplicate audit rows" : "candidate audit row missing");
         if (String(row?.result || "").toUpperCase() !== "PASS") reasons.push("model audit did not mark PASS");
         if (!row?.market || !marketCategoryMatches(candidate.propCategory, row.market)) reasons.push("prop market missing or does not match candidate category");
-        if (!/^\d+(?:\.\d+)?$/.test(String(row?.line || ""))) reasons.push("FanDuel line missing or invalid");
+        if (!/^\d+(?:\.\d+)?$/.test(String(row?.line || ""))) reasons.push("sportsbook line missing or invalid");
         if (!/^[+-]\d{2,5}$/.test(String(row?.americanOdds || "")) || Number(row?.americanOdds) === 0) reasons.push("American odds missing or invalid");
-        if (!/fanduel/i.test(String(row?.sourceName || ""))) reasons.push("source does not explicitly identify FanDuel");
-        try { const url = new URL(String(row?.fanduelSourceUrl || "")); if (url.protocol !== "https:") reasons.push("FanDuel source URL is not HTTPS"); } catch { reasons.push("FanDuel source URL missing or invalid"); }
-        if (!freshTimestamp(row?.sourceUpdatedAt)) reasons.push("FanDuel market timestamp missing, stale, or invalid");
+        if (!isSupportedSportsbook(row?.sportsbookName)) reasons.push("sportsbook is missing or not in the supported operator list");
+        if (!String(row?.sourceName || "").trim()) reasons.push("source name missing");
+        try { const url = new URL(String(row?.sportsbookSourceUrl || "")); if (url.protocol !== "https:") reasons.push("sportsbook source URL is not HTTPS"); } catch { reasons.push("sportsbook source URL missing or invalid"); }
+        if (!freshTimestamp(row?.sourceUpdatedAt)) reasons.push("sportsbook market timestamp missing, stale, or invalid");
         if (!row?.injuryStatus || /unknown|not listed|unavailable|unverified/i.test(String(row.injuryStatus))) reasons.push("injury status not explicitly verified");
         if (!candidate.injuryReportAvailable || String(row?.injuryReportSourceUrl || "") !== String(candidate.injurySourceUrl || "")) reasons.push("injury report source does not match the fetched ESPN team report");
         const injuryEvidenceText = normalizePlayerName(candidate.injuryReportData || "");
         if (!injuryEvidenceText.includes(normalizePlayerName(candidate.fullName)) || !String(candidate.injuryReportData || "").toLowerCase().includes(String(row?.injuryStatus || "").toLowerCase())) reasons.push("injury status is not present in the fetched ESPN report data");
         if (!freshTimestamp(row?.injuryReportUpdatedAt)) reasons.push("injury report timestamp missing, stale, or invalid");
         const uniqueReasons = [...new Set(reasons)];
-        return { fullName: candidate.fullName, result: uniqueReasons.length ? "FAIL" : "PASS", market: row?.market || null, line: row?.line || null, americanOdds: row?.americanOdds || null, sourceName: row?.sourceName || null, fanduelSourceUrl: row?.fanduelSourceUrl || null, sourceUpdatedAt: row?.sourceUpdatedAt || null, injuryStatus: row?.injuryStatus || "UNKNOWN", injuryReportUpdatedAt: row?.injuryReportUpdatedAt || null, failureReasons: uniqueReasons };
+        return { fullName: candidate.fullName, result: uniqueReasons.length ? "FAIL" : "PASS", market: row?.market || null, line: row?.line || null, americanOdds: row?.americanOdds || null, sourceName: row?.sourceName || null, sportsbookName: row?.sportsbookName || null, sportsbookSourceUrl: row?.sportsbookSourceUrl || null, sourceUpdatedAt: row?.sourceUpdatedAt || null, injuryStatus: row?.injuryStatus || "UNKNOWN", injuryReportUpdatedAt: row?.injuryReportUpdatedAt || null, failureReasons: uniqueReasons };
       });
       const verifiedCount = normalizedAudit.filter(row => row.result === "PASS").length;
       const failureCount = key => normalizedAudit.filter(row => row.failureReasons.some(reason => {
         const value = reason.toLowerCase();
         return key === "direct_access_blocked" ? /access blocked|http 403|http 429/.test(value) :
-          key === "no_explicit_fanduel_source" ? /source does not explicitly identify|source url/.test(value) :
+          key === "no_explicit_sportsbook_source" ? /source does not explicitly identify|source url/.test(value) :
           key === "missing_line" ? /line missing/.test(value) :
           key === "missing_odds" ? /odds missing/.test(value) :
           key === "missing_timestamp" ? /timestamp missing|stale|invalid/.test(value) :
@@ -359,11 +360,11 @@ async function runNbaResearch(env) {
           key === "injury_status_unverified" ? /injury/.test(value) : false;
       })).length;
       passes[2] = "CANDIDATE_AUDIT_JSON: " + JSON.stringify({ results: normalizedAudit }) +
-        "\nFANDUEL_CANDIDATES_CHECKED: " + verifiedCandidates.length +
-        "\nFANDUEL_MARKETS_VERIFIED: " + verifiedCount +
-        "\nFANDUEL_MARKETS_UNVERIFIED: " + (verifiedCandidates.length - verifiedCount) +
-        "\nFANDUEL_FAILURE_COUNTS: direct_access_blocked=" + failureCount("direct_access_blocked") +
-        "; no_explicit_fanduel_source=" + failureCount("no_explicit_fanduel_source") +
+        "\nSPORTSBOOK_CANDIDATES_CHECKED: " + verifiedCandidates.length +
+        "\nSPORTSBOOK_MARKETS_VERIFIED: " + verifiedCount +
+        "\nSPORTSBOOK_MARKETS_UNVERIFIED: " + (verifiedCandidates.length - verifiedCount) +
+        "\nSPORTSBOOK_FAILURE_COUNTS: direct_access_blocked=" + failureCount("direct_access_blocked") +
+        "; no_explicit_sportsbook_source=" + failureCount("no_explicit_sportsbook_source") +
         "; missing_line=" + failureCount("missing_line") + "; missing_odds=" + failureCount("missing_odds") +
         "; missing_timestamp=" + failureCount("missing_timestamp") + "; stale_or_mismatched=" + failureCount("stale_or_mismatched") +
         "; injury_status_unverified=" + failureCount("injury_status_unverified") +
@@ -377,13 +378,13 @@ async function runNbaResearch(env) {
       "=== ORIGINAL SLATE / TEAM DOSSIER ===\n" + passes[0],
       "=== ORIGINAL PLAYER DOSSIER ===\n" + passes[1],
       "=== ORIGINAL INJURY / MARKET DOSSIER ===\n" + passes[2],
-      "=== CROSS-CHECK REQUIREMENT ===\nThe three independent research passes must agree on player team, matchup, game date, future tip time, injury status and exact FanDuel market. The availability dossier ends with FANDUEL_MARKETS_VERIFIED and FANDUEL_MARKETS_UNVERIFIED counts; use these to distinguish no verified markets from verified markets with no positive edge. Missing counts mean no verified markets.",
+      "=== CROSS-CHECK REQUIREMENT ===\nThe three independent research passes must agree on player team, matchup, game date, future tip time, injury status and exact sportsbook market. The availability dossier ends with SPORTSBOOK_MARKETS_VERIFIED and SPORTSBOOK_MARKETS_UNVERIFIED counts; use these to distinguish no verified markets from verified markets with no positive edge. Missing counts mean no verified markets.",
       "=== INDEPENDENT VERIFICATION RULE ===\nUse the official roster/player-profile evidence from the player pass and the official schedule/injury/market evidence from the slate and availability passes as independent checks. Treat conflicts or missing evidence as FAIL.",
       "HARD RULES: The deterministic schedule feed above (NBA official CDN when available; otherwise ESPN's public NBA scoreboard fallback) overrides all model-generated schedule claims. Only recommend a game present in that feed with status=upcoming and tipUtc strictly later than the research timestamp. Games marked live, completed, status_conflict, missing, or unknown are disqualified. If both schedule feeds fail, recommend NO PICKS. State which schedule source was used. Three research passes agreeing cannot override the deterministic schedule. Only recommend candidates for whom all three research passes provide mutually consistent player/team/market verification. Never repair a failed candidate by guessing. The player's verified current team must be one of the two teams in the exact scheduled game. Never use a completed or in-progress game.",
       "ODDS MATH: American odds conversion is mandatory and must be exact: negative odds -X => 100*X/(X+100); positive odds +X => 100/(X+100). This is the break-even probability before accounting for vig. Never confuse odds-implied probability with estimated chance to win. The renderer will independently recalculate and correct the displayed implied probability from the American odds.",
       "VALUE: Do NOT invent a 70–80% probability from a player's average being above/below a line. Do not equate season average with probability of clearing a threshold. Estimate probability only if a transparent, defensible sample/model supports it; otherwise write 'true probability not reliably estimated; edge unclear'. Do not state a positive edge without a supportable projection. A candidate with negative or unclear value must not be ranked as a recommended pick. Fewer than three picks—or NO VERIFIED PICKS—is preferable to padding.",
       "Rank by estimated value only when the edge is defensible, not merely by probability of winning. Consider current minutes/role, usage, distribution of game logs, season and recent sample sizes, opponent, pace, injury replacements, rest and market price. Include the main failure mode.",
-      "Write under 700 words, conversational and readable, no tables. Each pick format: 'PICK 1 — Player — Over/Under X.X [market]'; 'Game: Away at Home · tip time and timezone'; 'FanDuel: [American odds] · [break-even probability]'; 'Why: two short sentences with verified stats'; 'Value: defensible estimated probability versus break-even probability, or edge unclear'; 'Risk: one sentence'. Then explain ranking. Add descriptive source links at end. State research timestamp and warn lines/status can change. No parlays, staking, guarantees or pressure to bet."
+      "Write under 700 words, conversational and readable, no tables. Each pick format: 'PICK 1 — Player — Over/Under X.X [market]'; 'Game: Away at Home · tip time and timezone'; 'Sportsbook: [operator] · [American odds] · [break-even probability]'; 'Why: two short sentences with verified stats'; 'Value: defensible estimated probability versus break-even probability, or edge unclear'; 'Risk: one sentence'. Then explain ranking. Add descriptive source links at end. State research timestamp and warn lines/status can change. No parlays, staking, guarantees or pressure to bet."
     ].join("\n\n");
 
     const finalResponse = await groqRequest(env, {
@@ -442,7 +443,7 @@ async function runNbaResearch(env) {
     for (const section of (hasPickSections ? pickSections : [])) {
       const heading = (section.match(/^PICK\s+\d+\s*[—-]\s*(.+)$/im) || [])[1] || "";
       const gameLine = (section.match(/^Game:\s*(.+)$/im) || [])[1] || "";
-      const marketLine = (section.match(/^FanDuel:\s*(.+)$/im) || [])[1] || "";
+      const marketLine = (section.match(/^Sportsbook:\s*(.+)$/im) || [])[1] || "";
       const valueLine = (section.match(/^Value:\s*(.+)$/im) || [])[1] || "";
       const matchupText = gameLine.toLowerCase();
       const matchedGame = allowed.find(game => {
@@ -520,13 +521,13 @@ async function runNbaResearch(env) {
       category = "QUALIFIED PICKS";
       categoryReason = accepted.length + " candidate(s) passed schedule, exact-market and quantified positive-edge checks.";
     } else {
-      const verifiedMarketCount = Number((String(passes[2] || "").match(/FANDUEL_MARKETS_VERIFIED:\s*(\d+)/i) || [])[1] || 0);
+      const verifiedMarketCount = Number((String(passes[2] || "").match(/SPORTSBOOK_MARKETS_VERIFIED:\s*(\d+)/i) || [])[1] || 0);
       if (verifiedMarketCount > 0) {
         category = "VERIFIED MARKETS — NO QUALIFIED VALUE";
-        categoryReason = verifiedMarketCount + " exact FanDuel market(s) were independently verified, but none passed the quantified positive-edge requirement.";
+        categoryReason = verifiedMarketCount + " exact sportsbook market(s) were independently verified, but none passed the quantified positive-edge requirement.";
       } else {
-        category = "UPCOMING GAMES — NO VERIFIED FANDUEL MARKETS";
-        categoryReason = "Games remain, but the independent availability pass did not verify any exact, current FanDuel player-prop market.";
+        category = "UPCOMING GAMES — NO VERIFIED SPORTSBOOK MARKETS";
+        categoryReason = "Games remain, but the independent availability pass did not verify any exact, current sportsbook player-prop market.";
       }
     }
 
@@ -557,16 +558,16 @@ async function runNbaResearch(env) {
           rejectedReasons.market + " failed exact-market checks, and " +
           rejectedReasons.value + " failed value checks."
         : "0 formatted pick candidates reached deterministic validation. The model supplied no candidate pick sections, so the rejection counters are not applicable—not zero rejected bets.") +
-      "\n\nFANDUEL MARKET ACCESS DIAGNOSTICS: " + (() => {
+      "\n\nSPORTSBOOK MARKET ACCESS DIAGNOSTICS: " + (() => {
         const evidence = String(passes[2] || "");
         const readCount = label => Number((evidence.match(new RegExp(label + ":\\s*(\\d+)", "i")) || [])[1] || 0);
-        const checkedMatch = evidence.match(/FANDUEL_CANDIDATES_CHECKED:\s*(\d+)/i);
-        const verified = readCount("FANDUEL_MARKETS_VERIFIED");
-        const unverified = readCount("FANDUEL_MARKETS_UNVERIFIED");
+        const checkedMatch = evidence.match(/SPORTSBOOK_CANDIDATES_CHECKED:\s*(\d+)/i);
+        const verified = readCount("SPORTSBOOK_MARKETS_VERIFIED");
+        const unverified = readCount("SPORTSBOOK_MARKETS_UNVERIFIED");
         const checked = checkedMatch ? Number(checkedMatch[1]) : null;
         const reasonLabels = [
-          ["FanDuel direct access blocked", "direct_access_blocked"],
-          ["No source explicitly labeled FanDuel", "no_explicit_fanduel_source"],
+          ["sportsbook direct access blocked", "direct_access_blocked"],
+          ["No source explicitly labeled sportsbook", "no_explicit_sportsbook_source"],
           ["Line missing", "missing_line"],
           ["American odds missing", "missing_odds"],
           ["Timestamp missing or stale", "missing_timestamp"],
@@ -586,9 +587,9 @@ async function runNbaResearch(env) {
       })() +
       "\n\nCANDIDATE-BY-CANDIDATE AVAILABILITY AUDIT:\n" + String(passes[2] || "No candidate audit was returned.").slice(0, 10000) + "\n\nResearch timestamp: " + stamp + ". Lines and injury statuses can change; re-check before acting.";
 
-    // Deterministically correct every displayed FanDuel implied probability from its American odds.
+    // Deterministically correct every displayed sportsbook implied probability from its American odds.
     // This prevents the model from confusing -188 (65.3%) with 35%, etc.
-    const oddsPattern = /(FanDuel:\s*)([+-]\s?\d{2,5})(\s*[·|,]\s*)(?:break-even\s*)?(?:implied\s*)?(?:probability\s*)?(?:≈\s*)?(\d{1,3}(?:\.\d+)?)\s*%/gi;
+    const oddsPattern = /(sportsbook:\s*)([+-]\s?\d{2,5})(\s*[·|,]\s*)(?:break-even\s*)?(?:implied\s*)?(?:probability\s*)?(?:≈\s*)?(\d{1,3}(?:\.\d+)?)\s*%/gi;
     reportText = reportText.replace(oddsPattern, (full, prefix, rawOdds) => {
       const odds = Number(String(rawOdds).replace(/\s/g, ""));
       if (!Number.isFinite(odds) || odds === 0) return full;
@@ -1017,7 +1018,7 @@ $("refreshSystem").addEventListener("click",loadSystem);
 $("closeSystem").addEventListener("click",()=>$("systemPanel").style.display="none");
 $("systemPanel").addEventListener("click",e=>{if(e.target===$("systemPanel"))$("systemPanel").style.display="none";});
 $("briefing").addEventListener("click",async()=>{
-  $("briefing").disabled=true;$("status").textContent="Researching NBA stats, injuries, schedules and FanDuel markets...";
+  $("briefing").disabled=true;$("status").textContent="Researching NBA stats, injuries, schedules and sportsbook markets...";
   const el=document.createElement("div");el.className="msg assistant";el.textContent="Running live NBA research. This may take a little while...";$("messages").appendChild(el);
   let researchStage="starting request";
   try{
@@ -1611,7 +1612,7 @@ export default {
     if (wantsNbaResearch) {
       try {
         const report=await runNbaResearch(env);
-        const reply="I ran the live NBA/FanDuel research. Here are the ranked results:\\n\\n"+report.content;
+        const reply="I ran the live NBA research across available sportsbooks. Here are the ranked results:\\n\\n"+report.content;
         const saved=await env.ASTER_MEMORY.get(memoryKey,"json");
         const messages=Array.isArray(saved)?saved:[];
         messages.push({role:"user",content:body.message.trim()},{role:"assistant",content:reply});
