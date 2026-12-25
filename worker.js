@@ -202,19 +202,42 @@ async function runNbaResearch(env) {
           model: MODEL,
           messages: [{ role: "user", content: prompt }],
           tools: [{ type: "browser_search" }],
-          tool_choice: "required",
+          tool_choice: "auto",
           reasoning_effort: "low",
           max_completion_tokens: maxTokens,
           stream: false
         })
       }, { operation: "nba_research_" + label });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        const msg = String(data?.error?.message || data?.message || "Unknown provider error").replace(/[\r\n]+/g, " ").slice(0, 260);
+      let data = await response.json().catch(() => ({}));
+      // Groq can reject tool_choice=required when the model declines to invoke
+      // browser_search. Retry that specific condition with auto rather than
+      // failing the entire three-pass research job.
+      if (!response.ok && /tool choice is required.*did not call a tool/i.test(String(data?.error?.message || ""))) {
+        const retryPrompt = prompt + "\\n\\nYou must use browser_search before answering. If search is unavailable, return exactly: LIVE_SEARCH_UNAVAILABLE.";
+        const retry = await groqRequest(env, {
+          method: "POST", headers,
+          body: JSON.stringify({
+            model: MODEL,
+            messages: [{ role: "user", content: retryPrompt }],
+            tools: [{ type: "browser_search" }],
+            tool_choice: "auto",
+            reasoning_effort: "low",
+            max_completion_tokens: Math.min(maxTokens, 1800),
+            stream: false
+          })
+        }, { operation: "nba_research_" + label + "_retry" });
+        data = await retry.json().catch(() => ({}));
+        if (!retry.ok) {
+          const retryMsg = String(data?.error?.message || data?.message || "Unknown provider error").replace(/[\\r\\n]+/g, " ").slice(0, 260);
+          throw new Error(label + " research retry failed: Groq HTTP " + retry.status + ": " + retryMsg);
+        }
+      } else if (!response.ok) {
+        const msg = String(data?.error?.message || data?.message || "Unknown provider error").replace(/[\\r\\n]+/g, " ").slice(0, 260);
         throw new Error(label + " research failed: Groq HTTP " + response.status + ": " + msg);
       }
-      const content = String(data?.choices?.[0]?.message?.content || "").trim();
-      if (!content) throw new Error(label + " research returned no evidence.");
+      const message = data?.choices?.[0]?.message || {};
+      const content = String(message.content || "").trim();
+      if (!content || content === "LIVE_SEARCH_UNAVAILABLE") throw new Error(label + " research unavailable: browser_search did not return live evidence.");
       return content.slice(0, 12500);
     };
 
