@@ -265,76 +265,130 @@ async function runNbaResearch(env) {
     let reportText = String(finalData?.choices?.[0]?.message?.content || "").trim();
     if (!reportText) throw new Error("Final analysis returned an empty report.");
 
-    // Fail closed after synthesis too: strip any pick whose matchup is not
-    // explicitly present as an upcoming game in the deterministic NBA scoreboard.
+    // Build the schedule summary from the fetched feed, never from model prose.
+    const easternDateOf = value => {
+      const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit"
+      }).formatToParts(new Date(value));
+      const get = type => parts.find(item => item.type === type)?.value || "";
+      return get("year") + "-" + get("month") + "-" + get("day");
+    };
+    const statusCounts = officialSchedule.reduce((counts, game) => {
+      counts[game.status] = (counts[game.status] || 0) + 1;
+      return counts;
+    }, {});
+    const upcomingGames = scheduleVerified ? officialSchedule.filter(game =>
+      game.status === "upcoming" && Date.parse(game.tipUtc) > now.getTime()
+    ) : [];
+    const liveGames = officialSchedule.filter(game => game.status === "live");
+    const completedGames = officialSchedule.filter(game => game.status === "completed");
+    const conflictGames = officialSchedule.filter(game =>
+      game.status === "status_conflict" || game.status === "unknown"
+    );
+    const gameLabel = game => game.away + " at " + game.home + " — " +
+      easternDateOf(game.tipUtc) + " " +
+      new Date(game.tipUtc).toLocaleTimeString("en-US", {
+        timeZone: "America/New_York", hour: "numeric", minute: "2-digit"
+      }) + " ET";
+
+    // Parse candidate sections and require a complete market plus a quantified,
+    // positive estimated edge. A merely eligible player/game is not a bet pick.
     const pickSections = reportText.split(/(?=^PICK\s+\d+\s*[—-])/im);
-    if (pickSections.length > 1) {
-      const intro = pickSections.shift();
-      const allowed = scheduleVerified ? officialSchedule.filter(game => game.status === "upcoming") : [];
-      const accepted = [];
-      const rejectedReasons = [];
-      for (const section of pickSections) {
-        const gameLine = (section.match(/^Game:\\s*(.+)$/im) || [])[1] || "";
-        const matchupText = gameLine.toLowerCase();
-        const matchedGame = allowed.find(game => {
-          const awayTokens = [game.away, game.awayName].filter(Boolean).map(value => value.toLowerCase());
-          const homeTokens = [game.home, game.homeName].filter(Boolean).map(value => value.toLowerCase());
-          const awayMatch = awayTokens.some(token => token.length >= 3 && matchupText.includes(token));
-          const homeMatch = homeTokens.some(token => token.length >= 3 && matchupText.includes(token));
-          return awayMatch && homeMatch;
-        });
-        if (!matchedGame) {
-          rejectedReasons.push("schedule");
-          continue;
-        }
-        // Eligible game/player does not make a wager valuable: require a supported edge.
-        const valueLine = (section.match(/^Value:\\s*(.+)$/im) || [])[1] || "";
-        const noEdge = /edge unclear|unclear edge|negative edge|no (?:clear )?edge|below (?:the )?(?:break-even|implied)|less than (?:the )?(?:break-even|implied)|not reliably estimated|speculative|negative or very small/i.test(valueLine);
-        if (!valueLine || noEdge) {
-          rejectedReasons.push("value");
-          continue;
-        }
-        accepted.push(section);
+    const hasPickSections = pickSections.length > 1;
+    const intro = hasPickSections ? pickSections.shift() : "";
+    const accepted = [];
+    const rejectedReasons = { schedule: 0, market: 0, value: 0 };
+    const allowed = upcomingGames;
+    for (const section of (hasPickSections ? pickSections : [])) {
+      const heading = (section.match(/^PICK\s+\d+\s*[—-]\s*(.+)$/im) || [])[1] || "";
+      const gameLine = (section.match(/^Game:\s*(.+)$/im) || [])[1] || "";
+      const marketLine = (section.match(/^FanDuel:\s*(.+)$/im) || [])[1] || "";
+      const valueLine = (section.match(/^Value:\s*(.+)$/im) || [])[1] || "";
+      const matchupText = gameLine.toLowerCase();
+      const matchedGame = allowed.find(game => {
+        const awayTokens = [game.away, game.awayName].filter(Boolean).map(value => value.toLowerCase());
+        const homeTokens = [game.home, game.homeName].filter(Boolean).map(value => value.toLowerCase());
+        return awayTokens.some(token => token.length >= 3 && matchupText.includes(token)) &&
+          homeTokens.some(token => token.length >= 3 && matchupText.includes(token));
+      });
+      if (!matchedGame) {
+        rejectedReasons.schedule++;
+        continue;
       }
-      if (accepted.length !== pickSections.length) {
-        const rejected = pickSections.length - accepted.length;
-        if (!accepted.length) {
-          const valueRejected = rejectedReasons.includes("value");
-          reportText = "NO VERIFIED PICKS. " + rejected + " candidate(s) were reviewed, but none passed both schedule verification and the value/edge requirement. " +
-            (valueRejected ? "Candidates with negative, unclear, or unsupported value are excluded rather than displayed as picks. " : "") +
-            "No pick is being recommended.\n\nSchedule source: " + scheduleSource + ". Upcoming games: " +
-            allowed.map(game => game.away + " at " + game.home + " (" + game.tipEastern + ")").join("; ") + ".";
-        } else {
-          reportText = intro + accepted.join("") + "\n\n" + rejected +
-            " candidate(s) were excluded because they failed schedule or value verification.";
-        }
+      const hasProp = /\b(over|under)\s+\d+(?:\.\d+)?\b/i.test(heading);
+      const oddsMatch = marketLine.match(/[+-]\s?\d{2,5}\b/);
+      const hasExactMarket = /fan.?duel/i.test(marketLine) && hasProp && Boolean(oddsMatch);
+      if (!hasExactMarket) {
+        rejectedReasons.market++;
+        continue;
       }
-    } else if (!scheduleVerified) {
-      reportText = "NO VERIFIED PICKS. Aster could not retrieve the authoritative NBA schedule, so it cannot safely confirm that any game is still upcoming.\n\n" + reportText;
+      const percentages = [...valueLine.matchAll(/(\d{1,3}(?:\.\d+)?)\s*%/g)].map(match => Number(match[1]));
+      const explicitlyUnclear = /unclear|not reliably estimated|negative|speculative|no edge|below break-even|below implied/i.test(valueLine);
+      const quantifiedPositiveEdge = percentages.length >= 2 && percentages[0] >= percentages[1] + 1;
+      if (!valueLine || explicitlyUnclear || !quantifiedPositiveEdge) {
+        rejectedReasons.value++;
+        continue;
+      }
+      accepted.push(section);
     }
 
-
-    // The schedule status must come from the deterministic feed, never from model prose.
-    const upcomingGames = scheduleVerified ? officialSchedule.filter(game => game.status === "upcoming") : [];
+    // Avoid stale/model-generated schedule claims. Every count, date and status
+    // shown to the user below is computed from the timestamped deterministic feed.
+    const scheduleSummary = scheduleVerified
+      ? "Schedule source: " + scheduleSource + ". At " + stamp + " ET schedule status: " +
+        upcomingGames.length + " upcoming, " + liveGames.length + " live, " +
+        completedGames.length + " completed" +
+        (conflictGames.length ? ", " + conflictGames.length + " unknown/conflicting" : "") + "."
+      : "Schedule status: unavailable. Neither NBA's scoreboard nor ESPN's fallback returned a usable schedule.";
+    let category;
+    let categoryReason;
     if (!scheduleVerified) {
-      reportText = "NO VERIFIED PICKS. Aster could not verify the NBA schedule.\n\n" +
-        "The NBA official scoreboard failed: " + (scheduleError || "unknown error") + ". " +
-        "The ESPN fallback also failed or returned no usable schedule. No game can be safely classified as upcoming, live, or completed. " +
-        "This is a schedule-data outage, not evidence that all games have finished. No picks are being recommended.\n\n" +
-        "Research timestamp: " + stamp + ".";
+      category = "SCHEDULE UNAVAILABLE";
+      categoryReason = "The schedule could not be verified. No game status or betting market can be treated as confirmed.";
+      accepted.length = 0;
     } else if (!upcomingGames.length) {
-      reportText = "NO VERIFIED PICKS. The deterministic schedule from " + scheduleSource +
-        " contains no games classified as upcoming at the research timestamp. No picks are being recommended.\n\n" +
-        "Research timestamp: " + stamp + ".";
-    } else if (!/^NO VERIFIED PICKS\b/i.test(reportText) && !/^PICK\s+\d+/im.test(reportText)) {
-      reportText += "\n\nSchedule check (" + scheduleSource + "): " +
-        upcomingGames.map(game => game.away + " at " + game.home + " — " + game.tipEastern).join("; ") +
-        " are classified as upcoming. No candidate passed every research and value check, so no picks are recommended.";
+      category = liveGames.length || completedGames.length
+        ? "NO UPCOMING GAMES"
+        : "SCHEDULE STATUS UNCERTAIN";
+      categoryReason = liveGames.length || completedGames.length
+        ? "The feed shows no games with a future tip time. Live and completed games are excluded."
+        : "The feed returned games, but none could be safely classified as upcoming.";
+      accepted.length = 0;
+    } else if (accepted.length) {
+      category = "QUALIFIED PICKS";
+      categoryReason = accepted.length + " candidate(s) passed schedule, exact-market and quantified positive-edge checks.";
+    } else if (rejectedReasons.market > 0 || /no (?:current )?fan.?duel|no (?:verified )?markets|market.{0,30}(?:unavailable|not posted|unverified)|no exact.{0,20}line/i.test(passes[2])) {
+      category = "UPCOMING GAMES — NO VERIFIED FANDUEL MARKETS";
+      categoryReason = "Games remain, but no exact, current FanDuel player-prop market passed verification.";
     } else {
-      reportText = "Verified upcoming games (" + scheduleSource + "): " +
-        upcomingGames.map(game => game.away + " at " + game.home + " — " + game.tipEastern).join("; ") +
-        ".\n\n" + reportText;
+      category = "VERIFIED MARKETS — NO QUALIFIED VALUE";
+      categoryReason = "The research did not establish a quantified positive edge of at least one percentage point above the market break-even probability.";
     }
+
+    if (accepted.length) {
+      reportText = accepted.map((section, index) =>
+        section.replace(/^PICK\s+\d+/im, "PICK " + (index + 1))
+      ).join("\n\n");
+    } else {
+      reportText = categoryReason;
+    }
+    reportText = category + "\n\n" + categoryReason + "\n\n" + scheduleSummary +
+      (upcomingGames.length
+        ? "\n\nUpcoming games (" + upcomingGames.length + "): " + upcomingGames.map(gameLabel).join("; ") + "."
+        : "") +
+      (liveGames.length
+        ? "\n\nLive games (" + liveGames.length + "): " + liveGames.map(gameLabel).join("; ") + "."
+        : "") +
+      (completedGames.length
+        ? "\n\nCompleted games (" + completedGames.length + "): " + completedGames.map(gameLabel).join("; ") + "."
+        : "") +
+      (conflictGames.length
+        ? "\n\nGames with uncertain status (" + conflictGames.length + "): " + conflictGames.map(gameLabel).join("; ") + "."
+        : "") +
+      "\n\n" + (accepted.length ? reportText : "No bets are being recommended. " +
+        "Candidates rejected: " + rejectedReasons.schedule + " schedule, " +
+        rejectedReasons.market + " market, " + rejectedReasons.value + " value.") +
+      "\n\nResearch timestamp: " + stamp + ". Lines and injury statuses can change; re-check before acting.";
 
     // Deterministically correct every displayed FanDuel implied probability from its American odds.
     // This prevents the model from confusing -188 (65.3%) with 35%, etc.
