@@ -176,12 +176,31 @@ const $=id=>document.getElementById(id);
 let token=sessionStorage.getItem("aster_access")||"";
 let history=[];
 function save(){localStorage.setItem("aster_chat",JSON.stringify(history.slice(-40)));}
-let authAttempt=0;
-async function loadHistory(){
- const attempt=++authAttempt;
- const requestToken=token;
- try{const r=await fetch("/history",{headers:{"Authorization":"Bearer "+requestToken,"Cache-Control":"no-store"}});const d=await r.json();if(attempt!==authAttempt||requestToken!==token)return;if(r.status===401){sessionStorage.removeItem("aster_access");token="";$("login").style.display="flex";$("error").textContent="Access was rejected. Please try again.";return;}if(!r.ok)throw new Error(d.error||"Could not load saved chat.");history=Array.isArray(d.messages)?d.messages:[];save();draw();$("login").style.display="none";$("error").textContent="";$("status").textContent="Saved conversation loaded";}
- catch(e){if(attempt===authAttempt){$("status").textContent="Could not load saved conversation";}}
+async function loadHistory(requestToken=token){
+ try{
+  const r=await fetch("/history",{headers:{"Authorization":"Bearer "+requestToken,"Cache-Control":"no-store"}});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){
+   if(r.status===401){sessionStorage.removeItem("aster_access");token="";}
+   $("login").style.display="flex";
+   $("error").textContent="Login request failed (HTTP "+r.status+"): "+(d.error||"No details returned.");
+   $("status").textContent="";
+   return false;
+  }
+  token=requestToken;
+  sessionStorage.setItem("aster_access",token);
+  history=Array.isArray(d.messages)?d.messages:[];
+  save();draw();
+  $("login").style.display="none";
+  $("error").textContent="";
+  $("status").textContent="Saved conversation loaded";
+  return true;
+ }catch(e){
+  $("login").style.display="flex";
+  $("error").textContent="Could not contact Aster: "+(e&&e.message?e.message:"network error");
+  $("status").textContent="";
+  return false;
+ }
 }
 function draw(){
 $("messages").innerHTML="";
@@ -189,9 +208,9 @@ if(!history.length){const intro=document.createElement("div");intro.id="intro";i
 history.forEach(m=>{const el=document.createElement("div");el.className="msg "+(m.role==="user"?"user":"assistant");if(m.role==="assistant"){const re=/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g;let last=0,match;while((match=re.exec(m.content))){el.appendChild(document.createTextNode(m.content.slice(last,match.index)));const a=document.createElement("a");a.textContent=match[1];a.href=match[2];a.target="_blank";a.rel="noopener noreferrer";a.style.color="#a9c7ff";a.style.textDecoration="underline";el.appendChild(a);last=re.lastIndex;}el.appendChild(document.createTextNode(m.content.slice(last)));}else{el.textContent=m.content;}$("messages").appendChild(el);});
 $("messages").scrollTop=$("messages").scrollHeight;
 }
-async function unlock(value){token=value;sessionStorage.setItem("aster_access",token);$("login").style.display="none";$("status").textContent="Loading saved conversation...";await loadHistory();}
-if(token){$("login").style.display="none";loadHistory();}
-$("loginform").addEventListener("submit",e=>{e.preventDefault();unlock($("password").value);$("password").value="";});
+async function unlock(value){$("error").textContent="";$("status").textContent="Checking password...";await loadHistory(value);}
+if(token){unlock(token);}
+$("loginform").addEventListener("submit",e=>{e.preventDefault();const value=$("password").value;$("password").value="";unlock(value);});
 async function openMemory(){try{$("memoryStatus").textContent="Loading memory...";const r=await fetch("/memory",{headers:{"Authorization":"Bearer "+token}});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load memory.");$("memoryText").value=d.memory||"";$("memoryStatus").textContent=d.memory?"Loaded. Edit any detail you want to change or remove.":"No long-term memory saved yet.";$("memoryPanel").style.display="flex";$("memoryText").focus();}catch(e){$("status").textContent=e.message;}}
 async function saveMemory(){try{$("saveMemory").disabled=true;$("memoryStatus").textContent="Saving...";const r=await fetch("/memory",{method:"PUT",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({memory:$("memoryText").value})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not save memory.");$("memoryText").value=d.memory||"";$("memoryStatus").textContent="Saved successfully.";$("status").textContent="Long-term memory updated";}catch(e){$("memoryStatus").textContent=e.message;}finally{$("saveMemory").disabled=false;}}
 $("briefing").addEventListener("click",async()=>{
