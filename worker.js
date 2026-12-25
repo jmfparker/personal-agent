@@ -467,6 +467,16 @@ draw();
 </script>
 </body></html>`;
 
+function applyReportedStepProgress(task, report) {
+  const line = report.match(/^COMPLETED STEPS\s*:\s*(.+)$/im);
+  const completed = line && !/^none\b/i.test(line[1]) ? [...line[1].matchAll(/\d+/g)].map(match => Number(match[0]) - 1) : [];
+  const valid = new Set(completed.filter(index => Number.isInteger(index) && index >= 0 && index < (task.steps || []).length && !task.steps[index].done));
+  for (const index of valid) task.steps[index].done = true;
+  const allDone = Array.isArray(task.steps) && task.steps.length > 0 && task.steps.every(step => step.done);
+  if (allDone) { task.done = true; task.autoRun = false; task.status = 'completed'; task.nextAction = null; }
+  return { completedCount: valid.size, allDone };
+}
+
 export default {
   async scheduled(controller, env, ctx) {
     ctx.waitUntil((async () => {
@@ -547,7 +557,7 @@ export default {
             body: JSON.stringify({
               model: MODEL,
               messages: [
-                { role: "system", content: "You are Aster's read-only autonomous task worker. Actively make concrete progress on the supplied steps through research, analysis, calculations, comparisons, and drafting. Use browser search when current facts are needed. Work on at most three steps in this pass. Start by checking previous work and continue from the last unfinished point; do not repeat completed research. Give concrete findings, outputs, and direct source URLs. Never claim a step is complete merely because you described it. Do not send messages, access private accounts, spend money, purchase, delete, modify external systems, or take consequential actions. Mark such steps BLOCKED and explain exactly what approval is needed. If you cannot proceed, state BLOCKED and why. End with a clearly labeled NEXT ACTION line that tells the next run exactly where to continue. Be honest about failures and uncertainty. Produce a concise report organized by step." },
+                { role: "system", content: "You are Aster's read-only autonomous task worker. Actively make concrete progress on the supplied steps through research, analysis, calculations, comparisons, and drafting. Use browser search when current facts are needed. Work on at most three steps in this pass. Start by checking previous work and continue from the last unfinished point; do not repeat completed research. Give concrete findings, outputs, and direct source URLs. Never claim a step is complete merely because you described it. Do not send messages, access private accounts, spend money, purchase, delete, modify external systems, or take consequential actions. Mark such steps BLOCKED and explain exactly what approval is needed. If you cannot proceed, state BLOCKED and why. End with one line COMPLETED STEPS: 1, 2 listing only supplied numbered steps that are genuinely finished; write COMPLETED STEPS: NONE if none are fully complete. Do not count partial work as complete. Then end with NEXT ACTION: and a precise continuation instruction. Be honest about failures and uncertainty. Produce a concise report organized by step." },
                 { role: "user", content: "Task: " + task.text + "\\nPending steps:\\n" + pending.map(step=>(step.index+1)+". "+step.text).join("\\n") + (profile ? "\\nRelevant saved context: " + profile : "") + (task.lastRun ? "\\nPrevious work; avoid repetition:\\n" + task.lastRun.slice(0,4000) : "") }
               ],
               tools: [{ type: "browser_search" }],
@@ -579,7 +589,8 @@ export default {
                 latest.lastAutoRunAt = latest.lastRunAt;
                 latest.workHistory = [...(latest.workHistory || []), { at: latest.lastRunAt, report: latest.lastRun.slice(0,3000) }].slice(-12);
                 const blocked = /\bBLOCKED\b/i.test(latest.lastRun);
-                latest.status = blocked ? "blocked" : "awaiting_review";
+                const progress = applyReportedStepProgress(latest, latest.lastRun);
+                latest.status = blocked ? "blocked" : progress.allDone ? "completed" : "in_progress";
                 if (blocked) { latest.autoRun = false; latest.blockedReason = latest.lastRun.match(/BLOCKED\s*[:—-]?\s*([^\n]+)/i)?.[1]?.slice(0,500) || "Needs user input or approval."; }
                 const nextAction = latest.lastRun.match(/NEXT ACTION\s*[:—-]?\s*([^\n]+)/i);
                 if (nextAction) latest.nextAction = nextAction[1].trim().slice(0,500);
@@ -768,7 +779,7 @@ export default {
           body: JSON.stringify({
             model: MODEL,
             messages: [
-              { role: "system", content: "You are Aster's read-only task execution engine. Make concrete progress on the supplied steps: research, analyze, calculate, draft, compare, and produce deliverables. Use web search when current or factual external information is needed. Work on at most three steps per pass. Continue from prior work without repeating it. For each step state what you did and the result. Never claim completion just because you described a possible action. Never send messages, access private accounts, spend money, purchase, delete, modify external systems, or take consequential actions. If approval is needed, write BLOCKED and explain why. End with NEXT ACTION: and a precise continuation instruction. Be explicit about uncertainty and failures." },
+              { role: "system", content: "You are Aster's read-only task execution engine. Make concrete progress on the supplied steps: research, analyze, calculate, draft, compare, and produce deliverables. Use web search when current or factual external information is needed. Work on at most three steps per pass. Continue from prior work without repeating it. For each step state what you did and the result. Never claim completion just because you described a possible action. Never send messages, access private accounts, spend money, purchase, delete, modify external systems, or take consequential actions. If approval is needed, write BLOCKED and explain why. End with one line COMPLETED STEPS: 1, 2 listing only supplied numbered steps that are genuinely finished; write COMPLETED STEPS: NONE if none are fully complete. Do not count partial work as complete. Then end with NEXT ACTION: and a precise continuation instruction. Be explicit about uncertainty and failures." },
               { role: "user", content: "Task: " + task.text + "\\nPending steps to work on now:\\n" + pending.map(step=>(step.index+1)+". "+step.text).join("\\n") + (profile ? "\\nRelevant saved context: " + profile : "") + previous }
             ],
             tools: [{ type: "browser_search" }],
@@ -789,7 +800,8 @@ export default {
         task.lastRunAt = new Date().toISOString();
         task.workHistory = [...(task.workHistory || []), { at: task.lastRunAt, report: task.lastRun.slice(0,3000) }].slice(-12);
         const blocked = /\bBLOCKED\b/i.test(task.lastRun);
-        task.status = blocked ? "blocked" : "awaiting_review";
+        const progress = applyReportedStepProgress(task, task.lastRun);
+        task.status = blocked ? "blocked" : progress.allDone ? "completed" : "in_progress";
         if (blocked) { task.autoRun = false; task.blockedReason = task.lastRun.match(/BLOCKED\s*[:—-]?\s*([^\n]+)/i)?.[1]?.slice(0,500) || "Needs user input or approval."; }
         const nextAction = task.lastRun.match(/NEXT ACTION\s*[:—-]?\s*([^\n]+)/i);
         if (nextAction) task.nextAction = nextAction[1].trim().slice(0,500);
