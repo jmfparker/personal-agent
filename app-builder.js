@@ -1,3 +1,4 @@
+import { groqRequest } from "./runtime.js";
 const MODEL = "openai/gpt-oss-20b";
 const GH_API = "https://api.github.com";
 const json = (data, status=200) => Response.json(data, { status, headers: { "cache-control": "no-store" } });
@@ -18,13 +19,13 @@ async function gh(env, path, init={}) {
   return data;
 }
 async function groq(env, messages, maxTokens=1800) {
-  const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+  const response = await groqRequest(env, {
     method:"POST",
-    headers:{"Authorization":"Bearer "+env.GROQ_API_KEY,"Content-Type":"application/json"},
+    headers:{"Content-Type":"application/json"},
     body:JSON.stringify({model:MODEL,messages,temperature:0.2,max_completion_tokens:maxTokens})
-  });
+  }, {operation:"app_builder"});
   const data=await response.json().catch(()=>({}));
-  if(!response.ok) throw new Error(response.status===429?"Groq usage limit reached. Try again after the quota resets.":"AI request failed (HTTP "+response.status+").");
+  if(!response.ok) throw new Error(response.status===429?"Groq usage limit reached or Aster's safety budget is exhausted.":"AI request failed (HTTP "+response.status+").");
   return data.choices?.[0]?.message?.content || "";
 }
 function parseJson(text) {
@@ -84,7 +85,42 @@ export async function handleStudio(request,env,url) {
       for(const f of files) {
         if(!f.path||f.path.startsWith("/")||f.path.includes("..")||f.path.length>180||f.content.length>25000) return json({error:"A generated file failed path or size validation. No files were saved."},502);
       }
-      if(!files.some(f=>f.path===".github/workflows/ci.yml")) return json({error:"The generated project did not include its required CI workflow. Regenerate the draft."},502);
+      const ciWorkflow = `name: App checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install dependencies
+        run: if [ -f package-lock.json ]; then npm ci; elif [ -f package.json ]; then npm install; else echo "No package.json"; fi
+      - name: Run tests
+        run: if node -e "process.exit(require('./package.json').scripts?.test ? 0 : 1)" 2>/dev/null; then npm test; else echo "No test script"; fi
+      - name: Build
+        run: if [ -f package.json ]; then npm run build --if-present; fi
+      - name: Save preview artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-preview
+          path: |
+            dist/
+            build/
+          if-no-files-found: ignore
+          retention-days: 7
+`;
+      const ciIndex=files.findIndex(f=>f.path===".github/workflows/ci.yml");
+      if(ciIndex<0) files.push({path:".github/workflows/ci.yml",content:ciWorkflow});
+      else files[ciIndex].content=ciWorkflow;
       project.draftFiles=files;
       project.draftNotes=String(parsed.notes||"").slice(0,3000);
       project.status="awaiting_approval";
