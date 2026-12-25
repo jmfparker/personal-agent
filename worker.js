@@ -43,15 +43,20 @@ async function sendWebPush(subscription, payload, env){
  return fetch(subscription.endpoint,{method:"POST",headers:{"Authorization":"vapid t="+unsigned+"."+b64u(signature)+", k="+VAPID_PUBLIC_KEY,"Content-Encoding":"aes128gcm","Content-Type":"application/octet-stream","TTL":"86400","Urgency":"normal"},body});
 }
 async function notifyAll(env,title,body,url="/"){
- if(!env.ASTER_MEMORY||!env.VAPID_PRIVATE_KEY)return;
- const subscriptions=await env.ASTER_MEMORY.get("push:subscriptions","json")||[];
- if(!Array.isArray(subscriptions)||!subscriptions.length)return;
- const remaining=[];
- for(const sub of subscriptions){
-  try{const response=await sendWebPush(sub,{title,body,url},env);if(response.status!==404&&response.status!==410)remaining.push(sub);}
-  catch(error){console.log(JSON.stringify({event:"push_delivery_error",message:String(error).slice(0,160)}));remaining.push(sub);}
- }
- await env.ASTER_MEMORY.put("push:subscriptions",JSON.stringify(remaining));
+  if(!env.ASTER_MEMORY)return {attempted:0,accepted:0,failed:0,errors:["ASTER_MEMORY is not configured"]};
+  if(!env.VAPID_PRIVATE_KEY)return {attempted:0,accepted:0,failed:0,errors:["VAPID_PRIVATE_KEY is not configured"]};
+  const subscriptions=await env.ASTER_MEMORY.get("push:subscriptions","json")||[];
+  if(!Array.isArray(subscriptions)||!subscriptions.length)return {attempted:0,accepted:0,failed:0,errors:["No saved push subscriptions"]};
+  const remaining=[];let accepted=0,failed=0;const errors=[];
+  for(const sub of subscriptions){
+   try{
+    const response=await sendWebPush(sub,{title,body,url},env);
+    if(response.ok){accepted++;remaining.push(sub);}
+    else{failed++;const detail="Push service returned HTTP "+response.status;if(errors.length<3)errors.push(detail);if(response.status!==404&&response.status!==410)remaining.push(sub);}
+   }catch(error){failed++;const detail=String(error).slice(0,160);if(errors.length<3)errors.push(detail);console.log(JSON.stringify({event:"push_delivery_error",message:detail}));remaining.push(sub);}
+  }
+  await env.ASTER_MEMORY.put("push:subscriptions",JSON.stringify(remaining));
+  return {attempted:subscriptions.length,accepted,failed,errors};
 }
 const SERVICE_WORKER = `self.addEventListener("push",event=>{let data={};try{data=event.data?event.data.json():{}}catch{};event.waitUntil(self.registration.showNotification(data.title||"Aster update",{body:data.body||"Aster has an update.",icon:"/icon-192.png",badge:"/icon-192.png",data:{url:data.url||"/"},tag:data.tag||"aster-update"}));});
 self.addEventListener("notificationclick",event=>{event.notification.close();const target=new URL(event.notification.data&&event.notification.data.url||"/",self.location.origin).href;event.waitUntil(clients.matchAll({type:"window",includeUncontrolled:true}).then(list=>{for(const client of list){if(client.url===target&&"focus" in client)return client.focus();}return clients.openWindow(target);}));});
@@ -250,7 +255,7 @@ async function enableNotifications(){
   const data=await response.json();if(!response.ok)throw new Error(data.error||"Could not save notification subscription.");
   const test=await fetch("/push/test",{method:"POST",headers:{"Authorization":"Bearer "+token}});
   const testData=await test.json().catch(()=>({}));
-  if(!test.ok)throw new Error(testData.error||"Subscription saved, but the test notification could not be sent.");
+  if(!test.ok)throw new Error("Subscription saved, but push failed: "+(testData.errors||[testData.error||"unknown error"]).join("; "));
   status.textContent="Notifications enabled. A test notification was sent.";
  }catch(error){status.textContent=error.message||"Could not enable notifications.";}
 }
@@ -561,8 +566,8 @@ export default {
       return Response.json({error:"Method not allowed."},{status:405});
     }
     if (url.pathname === "/push/test" && request.method === "POST") {
-      await notifyAll(env,"Aster test notification","Push notifications are connected to this iPhone.","/");
-      return Response.json({ok:true});
+      const result=await notifyAll(env,"Aster test notification","Push notifications are connected to this iPhone.","/");
+      return Response.json({ok:result.accepted>0,...result},{status:result.accepted>0?200:502});
     }
     if (url.pathname === "/metrics" && request.method === "GET") {
       try {
