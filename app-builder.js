@@ -1,0 +1,128 @@
+const MODEL = "openai/gpt-oss-20b";
+const GH_API = "https://api.github.com";
+const json = (data, status=200) => Response.json(data, { status, headers: { "cache-control": "no-store" } });
+const slugify = value => String(value || "aster-app").toLowerCase().replace(/[^a-z0-9-]+/g,"-").replace(/^-+|-+$/g,"").slice(0,45) || "aster-app";
+async function gh(env, path, init={}) {
+  const response = await fetch(GH_API + path, {
+    ...init,
+    headers: {
+      "Authorization": "Bearer " + env.GITHUB_TOKEN,
+      "Accept": "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "Aster-App-Builder",
+      ...(init.headers || {})
+    }
+  });
+  const data = await response.json().catch(()=>({}));
+  if (!response.ok) throw new Error("GitHub API " + response.status + ": " + (data.message || "request failed"));
+  return data;
+}
+async function groq(env, messages, maxTokens=1800) {
+  const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method:"POST",
+    headers:{"Authorization":"Bearer "+env.GROQ_API_KEY,"Content-Type":"application/json"},
+    body:JSON.stringify({model:MODEL,messages,temperature:0.2,max_completion_tokens:maxTokens})
+  });
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok) throw new Error(response.status===429?"Groq usage limit reached. Try again after the quota resets.":"AI request failed (HTTP "+response.status+").");
+  return data.choices?.[0]?.message?.content || "";
+}
+function parseJson(text) {
+  const cleaned=String(text).replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,"").trim();
+  return JSON.parse(cleaned);
+}
+async function readProject(env,id) { return await env.ASTER_MEMORY.get("studio:project:"+id,"json"); }
+async function saveProject(env,p) {
+  p.updatedAt=new Date().toISOString();
+  await env.ASTER_MEMORY.put("studio:project:"+p.id,JSON.stringify(p),{expirationTtl:60*60*24*180});
+  const ids=await env.ASTER_MEMORY.get("studio:project-ids","json")||[];
+  if(!ids.includes(p.id)) { ids.unshift(p.id); await env.ASTER_MEMORY.put("studio:project-ids",JSON.stringify(ids.slice(0,40)),{expirationTtl:60*60*24*180}); }
+}
+export async function handleStudio(request,env,url) {
+  if(!env.ASTER_MEMORY) return json({error:"Project storage is unavailable."},503);
+  const path=url.pathname;
+  if(path==="/studio" && request.method==="GET") {
+    const ids=await env.ASTER_MEMORY.get("studio:project-ids","json")||[];
+    const projects=(await Promise.all(ids.map(id=>readProject(env,id)))).filter(Boolean).map(p=>({id:p.id,name:p.name,description:p.description,status:p.status,updatedAt:p.updatedAt,repoUrl:p.repoUrl||null,pullRequestUrl:p.pullRequestUrl||null}));
+    let githubUser=null;
+    if(env.GITHUB_TOKEN) { try { const u=await gh(env,"/user"); githubUser=u.login; } catch {} }
+    return json({projects,githubConnected:!!githubUser,githubUser,githubSetupRequired:!env.GITHUB_TOKEN});
+  }
+  if(path==="/studio/projects" && request.method==="POST") {
+    try {
+      const body=await request.json();
+      const name=String(body.name||"").trim().slice(0,80);
+      const description=String(body.description||"").trim().slice(0,5000);
+      if(name.length<2||description.length<10) return json({error:"Give the app a name and at least a sentence describing what it should do."},400);
+      const planText=await groq(env,[
+        {role:"system",content:"You are a senior product engineer. Convert the app idea into a practical, buildable product brief. Return ONLY valid JSON with keys: summary (string), stack (string), features (array of 4-8 strings), milestones (array of 4-8 objects with title and detail), dataModel (array of strings), risks (array of strings). Prefer a simple, inexpensive web stack. Do not promise integrations that require credentials."},
+        {role:"user",content:"App name: "+name+"\nIdea: "+description}
+      ],1600);
+      const plan=parseJson(planText);
+      const project={id:crypto.randomUUID(),name,slug:slugify(name),description,plan,status:"planned",createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),draftFiles:[],versions:[]};
+      await saveProject(env,project);
+      return json({ok:true,project});
+    } catch(e) { return json({error:e.message||"Could not create project."},500); }
+  }
+  const match=path.match(/^\/studio\/projects\/([a-f0-9-]+)(?:\/(generate|publish))?$/);
+  if(!match) return json({error:"Not found."},404);
+  const [,id,action]=match;
+  const project=await readProject(env,id);
+  if(!project) return json({error:"Project not found."},404);
+  if(!action && request.method==="GET") return json({project});
+  if(action==="generate" && request.method==="POST") {
+    try {
+      const body=await request.json().catch(()=>({}));
+      const extra=String(body.instructions||"").slice(0,3000);
+      const generated=await groq(env,[
+        {role:"system",content:"You are Aster's senior full-stack engineer. Generate a complete, runnable first version of the requested web app. Return ONLY valid JSON: {files:[{path:string,content:string}],notes:string}. Include package.json, README.md, source files, and a GitHub Actions CI workflow at .github/workflows/ci.yml that runs npm ci (or npm install if no lockfile), npm test when a test script exists, npm run build when a build script exists, and uploads dist/build as a 7-day artifact when present. Use a small, secure, maintainable stack; avoid unnecessary dependencies. Include useful tests. Never include secrets, credentials, real personal data, or destructive scripts. Keep each file under 25000 characters and total generated output concise enough to review. Do not claim tests were run. For a browser app, ensure it can be built by GitHub Actions."},
+        {role:"user",content:"Build the first working version of this app.\nName: "+project.name+"\nDescription: "+project.description+"\nApproved product brief: "+JSON.stringify(project.plan)+"\nAdditional instructions: "+extra}
+      ],6500);
+      const parsed=parseJson(generated);
+      if(!Array.isArray(parsed.files)||parsed.files.length<2||parsed.files.length>25) return json({error:"The generated file set was incomplete or too large. Try again with a smaller first milestone."},502);
+      const files=parsed.files.map(f=>({path:String(f.path||""),content:String(f.content||"")})); 
+      for(const f of files) {
+        if(!f.path||f.path.startsWith("/")||f.path.includes("..")||f.path.length>180||f.content.length>25000) return json({error:"A generated file failed path or size validation. No files were saved."},502);
+      }
+      if(!files.some(f=>f.path===".github/workflows/ci.yml")) return json({error:"The generated project did not include its required CI workflow. Regenerate the draft."},502);
+      project.draftFiles=files;
+      project.draftNotes=String(parsed.notes||"").slice(0,3000);
+      project.status="awaiting_approval";
+      project.versions=[...(project.versions||[]),{at:new Date().toISOString(),fileCount:files.length,notes:project.draftNotes}].slice(-10);
+      await saveProject(env,project);
+      return json({ok:true,project});
+    } catch(e) { return json({error:e.message||"Code generation failed."},500); }
+  }
+  if(action==="publish" && request.method==="POST") {
+    try {
+      const body=await request.json().catch(()=>({}));
+      if(body.approved!==true) return json({error:"Explicit approval is required before sending code to GitHub."},400);
+      if(!env.GITHUB_TOKEN) return json({error:"GitHub is not connected yet. Add a GITHUB_TOKEN Worker secret with repo creation, contents write, and pull-request permissions, then try again."},503);
+      if(!Array.isArray(project.draftFiles)||!project.draftFiles.length||project.status!=="awaiting_approval") return json({error:"There is no code draft awaiting approval."},409);
+      const me=await gh(env,"/user");
+      const repoName=project.slug+"-"+project.id.slice(0,5);
+      const repo=await gh(env,"/user/repos",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:repoName,description:"Built with Aster: "+project.name,private:true,auto_init:true,has_issues:true,has_projects:false,has_wiki:false})});
+      const main=await gh(env,"/repos/"+me.login+"/"+repoName+"/git/ref/heads/main");
+      const baseCommit=await gh(env,"/repos/"+me.login+"/"+repoName+"/git/commits/"+main.object.sha);
+      const branch="aster/initial-build";
+      await gh(env,"/repos/"+me.login+"/"+repoName+"/git/refs",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ref:"refs/heads/"+branch,sha:baseCommit.sha})});
+      const treeItems=[];
+      for(const file of project.draftFiles) {
+        const blob=await gh(env,"/repos/"+me.login+"/"+repoName+"/git/blobs",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({content:file.content,encoding:"utf-8"})});
+        treeItems.push({path:file.path,mode:"100644",type:"blob",sha:blob.sha});
+      }
+      const tree=await gh(env,"/repos/"+me.login+"/"+repoName+"/git/trees",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({base_tree:baseCommit.tree.sha,tree:treeItems})});
+      const commit=await gh(env,"/repos/"+me.login+"/"+repoName+"/git/commits",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:"Aster: initial app implementation",tree:tree.sha,parents:[baseCommit.sha]})});
+      await gh(env,"/repos/"+me.login+"/"+repoName+"/git/refs/heads/"+branch,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({sha:commit.sha})});
+      const pr=await gh(env,"/repos/"+me.login+"/"+repoName+"/pulls",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({title:"Aster app build: "+project.name,head:branch,base:"main",body:"## Aster-generated implementation\n\n"+(project.draftNotes||"Initial implementation.")+"\n\n**Review required:** inspect the code and CI checks before merging. Aster has not deployed this app."})});
+      project.repoUrl=repo.html_url;
+      project.pullRequestUrl=pr.html_url;
+      project.status="pull_request_open";
+      project.githubRepo=repo.full_name;
+      project.publishedAt=new Date().toISOString();
+      await saveProject(env,project);
+      return json({ok:true,repoUrl:repo.html_url,pullRequestUrl:pr.html_url,status:project.status});
+    } catch(e) { return json({error:e.message||"GitHub publishing failed. Check the GitHub token permissions and whether the repository name is available."},502); }
+  }
+  return json({error:"Method not allowed."},405);
+}
