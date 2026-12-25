@@ -474,25 +474,42 @@ draw();
 </script>
 </body></html>`;
 
-function isConversationalStyleTask(task) {
+function isBehaviorChangeTask(task) {
   const value = String(task?.text || "").toLowerCase();
-  return /speak|talk|tone|voice|conversational|personality/.test(value) && /human|natural|robot|conversational|personality|tone/.test(value);
+  return /\b(change|make|become|start|stop|always|never|use|adopt|improve|adjust|modify|update|speak|talk|respond|reply|act|behav|personality|tone|style|workflow|approach|format|explain|reason|communicat)\b/.test(value) &&
+    /\b(you|your|aster|responses?|repl(?:y|ies)|speaking|talking|behavior|behaviour|personality|tone|style|workflow|approach|format|communication)\b/.test(value);
 }
-async function applyConversationalStyleTask(env, task, tasks) {
-  const heading = "Aster conversational style preference:";
-  let profile = await env.ASTER_MEMORY.get("profile:main") || "";
-  const preference = "In ordinary conversation, sound natural, warm, relaxed, and genuinely conversational—not like a formal report or scripted assistant. Use contractions and varied sentence rhythm. Be concise when the question is simple; explain more when useful. Avoid canned openings, repetitive summaries, excessive headings, and unnecessary bullet lists. Show personality subtly without pretending to be human or claiming feelings or experiences. Stay accurate, direct, and honest; use structure when it genuinely helps.";
-  if (!profile.includes(heading)) profile = (profile.trim() ? profile.trim() + "\n\n" : "") + heading + "\n" + preference;
-  await env.ASTER_MEMORY.put("profile:main", profile);
+async function applyBehaviorChangeTask(env, task, tasks) {
+  const profile = await env.ASTER_MEMORY.get("profile:main") || "";
+  const behavior = await env.ASTER_MEMORY.get("agent:behavior", "json") || { directives: [] };
+  const prompt = "Translate the user's task into one concise, durable instruction changing how Aster communicates or performs its own internal workflow. Return JSON only: {directive:string,scope:communication|workflow|formatting|initiative|other}. Do not change safety rules, privacy boundaries, external permissions, spending, messaging, account access, or tool availability. If requested, return directive exactly BLOCKED. Do not invent preferences. Maximum 600 characters.";
+  const response = await groqRequest(env, { method: "POST", headers: { "Authorization": "Bearer " + env.GROQ_API_KEY, "Content-Type": "application/json", "User-Agent": "AsterPersonalAgent/1.0" }, body: JSON.stringify({ model: MODEL, messages: [{ role: "system", content: prompt }, { role: "user", content: "Task: " + task.text + (profile ? "\\nExisting profile: " + profile.slice(0,3000) : "") }], response_format: { type: "json_object" }, temperature: 0.1, max_tokens: 300 }) });
+  if (!response.ok) throw new Error("Behavior change analysis failed (HTTP " + response.status + ").");
+  const raw = (await response.json())?.choices?.[0]?.message?.content || "";
+  let parsed; try { parsed = JSON.parse(raw); } catch { throw new Error("Aster could not safely interpret this behavior change; no settings were changed."); }
+  const directive = typeof parsed.directive === "string" ? parsed.directive.trim() : "";
+  const scope = ["communication","workflow","formatting","initiative","other"].includes(parsed.scope) ? parsed.scope : "other";
   const now = new Date().toISOString();
-  if (!Array.isArray(task.steps) || !task.steps.length) task.steps = [{ text: "Save the conversational style preference to Aster's persistent profile and apply it to chat responses.", done: true }];
-  else task.steps = task.steps.map(step => ({ ...step, done: true }));
-  task.done = true; task.autoRun = false; task.status = "completed"; task.nextAction = null;
+  if (!directive || directive === "BLOCKED") {
+    task.status = "blocked"; task.autoRun = false; task.blockedReason = "This request could change safety, privacy, permissions, or tool access and needs explicit review.";
+    task.lastRun = "BLOCKED: No behavior changes were made because this request needs explicit review.";
+  } else {
+    const directives = Array.isArray(behavior.directives) ? behavior.directives : [];
+    const idx = directives.findIndex(item => item && item.scope === scope && String(item.directive || "").toLowerCase() === directive.toLowerCase());
+    const entry = { id: crypto.randomUUID(), scope, directive: directive.slice(0,600), updatedAt: now, sourceTask: task.text };
+    if (idx >= 0) directives[idx] = { ...directives[idx], ...entry }; else directives.push(entry);
+    behavior.directives = directives.slice(-30); behavior.updatedAt = now;
+    await env.ASTER_MEMORY.put("agent:behavior", JSON.stringify(behavior));
+    task.status = "completed"; task.done = true; task.autoRun = false; task.nextAction = null; task.blockedReason = null;
+    task.lastRun = "Implemented persistent behavior change (" + scope + "): " + directive + "\\nSaved in Aster's behavior configuration and applied to future chat and task-worker instructions.";
+  }
   task.lastRunAt = now; task.lastAutoRunAt = now;
-  task.lastRun = "Implemented: saved a permanent conversational style preference to Aster's profile. New chat responses now receive this preference as part of their system instructions. This changes response style, not Aster's underlying model.";
+  if (!Array.isArray(task.steps) || !task.steps.length) task.steps = [{ text: "Translate the requested behavior change into a durable Aster instruction and save it.", done: true }];
+  else task.steps = task.steps.map(step => ({ ...step, done: task.status === "completed" }));
+  task.done = task.status === "completed";
   task.workHistory = [...(task.workHistory || []), { at: now, report: task.lastRun }].slice(-12);
   await env.ASTER_MEMORY.put("tasks:main", JSON.stringify(tasks));
-  await appendActivity(env, { type: "work_completed", taskId: task.id, taskText: task.text, summary: "Saved persistent conversational style preferences and completed the task." });
+  await appendActivity(env, { type: task.done ? "work_completed" : "task_blocked", taskId: task.id, taskText: task.text, summary: task.done ? "Saved persistent behavior directive (" + scope + ")." : task.lastRun });
 }
 function applyReportedStepProgress(task, report) {
   const line = report.match(/^COMPLETED STEPS\s*:\s*(.+)$/im);
@@ -573,7 +590,7 @@ export default {
         const eligible = tasks.filter(task => task.autoRun === true && !task.done && Array.isArray(task.steps) && task.steps.some(step => !step.done));
         eligible.sort((a,b) => String(a.lastAutoRunAt || a.createdAt || "").localeCompare(String(b.lastAutoRunAt || b.createdAt || "")));
         const task = eligible[0];
-        if (task && isConversationalStyleTask(task)) { await applyConversationalStyleTask(env, task, tasks); await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ status: "success", taskId: task.id, taskText: task.text, finishedAt: new Date().toISOString(), detail: "Persistent conversational style preference saved." }), { expirationTtl: 259200 }); await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "success", taskId: task.id, taskText: task.text, createdAt: new Date().toISOString() }), { expirationTtl: 259200 }); return; }
+        if (task && isBehaviorChangeTask(task)) { await applyBehaviorChangeTask(env, task, tasks); await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ status: task.done ? "success" : "blocked", taskId: task.id, taskText: task.text, finishedAt: new Date().toISOString(), detail: task.lastRun }), { expirationTtl: 259200 }); await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: task.done ? "success" : "blocked", taskId: task.id, taskText: task.text, createdAt: new Date().toISOString() }), { expirationTtl: 259200 }); return; }
         if (task) {
           await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ status: "working", startedAt: scheduledAt.toISOString(), taskId: task.id, taskText: task.text, pendingAutoTasks: eligible.length }), { expirationTtl: 259200 });
           await env.ASTER_MEMORY.put(hourKey, String(hourRuns + 1), { expirationTtl: 60 * 60 * 3 });
@@ -581,6 +598,8 @@ export default {
           await appendActivity(env, { type: "work_started", taskId: task.id, taskText: task.text, summary: "Started an automatic work pass." });
           const pending = task.steps.map((step,index)=>({ ...step,index })).filter(step=>!step.done).slice(0,3);
           const profile = await env.ASTER_MEMORY.get("profile:main") || "";
+          const behavior = await env.ASTER_MEMORY.get("agent:behavior", "json") || { directives: [] };
+          const behaviorContextText = Array.isArray(behavior.directives) ? behavior.directives.map(item => "[" + item.scope + "] " + item.directive).join("\\n") : "";
           const response = await groqRequest(env, {
             method: "POST",
             headers: { "Authorization": "Bearer " + env.GROQ_API_KEY, "Content-Type": "application/json", "User-Agent": "AsterPersonalAgent/1.0" },
@@ -809,12 +828,14 @@ export default {
         const tasks = await env.ASTER_MEMORY.get("tasks:main", "json") || [];
         const task = tasks.find(item => item.id === body.id);
         if (!task) return Response.json({ error: "Task not found." }, { status: 404 });
-        if (isConversationalStyleTask(task)) { await applyConversationalStyleTask(env, task, tasks); return Response.json({ ok: true, tasks, report: task.lastRun }); }
+        if (isBehaviorChangeTask(task)) { await applyBehaviorChangeTask(env, task, tasks); return Response.json({ ok: true, tasks, report: task.lastRun }); }
         if (task.done) return Response.json({ error: "This task is already marked complete." }, { status: 409 });
         if (!Array.isArray(task.steps) || !task.steps.length) return Response.json({ error: "Plan this task before asking Aster to work on it." }, { status: 400 });
         const pending = task.steps.map((step,index)=>({ ...step,index })).filter(step=>!step.done).slice(0,3);
         if (!pending.length) return Response.json({ error: "All planned steps are already checked off." }, { status: 409 });
         const profile = await env.ASTER_MEMORY.get("profile:main") || "";
+        const behavior = await env.ASTER_MEMORY.get("agent:behavior", "json") || { directives: [] };
+        const behaviorContextText = Array.isArray(behavior.directives) ? behavior.directives.map(item => "[" + item.scope + "] " + item.directive).join("\\n") : "";
         const previous = task.lastRun ? "\\nPrevious work (avoid repeating it):\\n" + task.lastRun.slice(0,5000) : "";
         const response = await groqRequest(env, {
           method: "POST",
@@ -862,7 +883,7 @@ export default {
         const tasks = await env.ASTER_MEMORY.get("tasks:main", "json") || [];
         const task = tasks.find(item => item.id === body.id);
         if (!task) return Response.json({ error: "Task not found." }, { status: 404 });
-        if (isConversationalStyleTask(task)) { await applyConversationalStyleTask(env, task, tasks); return Response.json({ ok: true, tasks, report: task.lastRun }); }
+        if (isBehaviorChangeTask(task)) { await applyBehaviorChangeTask(env, task, tasks); return Response.json({ ok: true, tasks, report: task.lastRun }); }
         const profile = await env.ASTER_MEMORY.get("profile:main") || "";
         const response = await groqRequest(env, {
           method: "POST",
@@ -998,7 +1019,9 @@ export default {
       messages.push({ role: "user", content: body.message.trim() });
       const context = messages.slice(-12);
       const profile = await env.ASTER_MEMORY.get(profileKey) || "";
-      const systemContent = SYSTEM_PROMPT + (profile ? "\\n\\nLong-term memory profile (user-editable):\\n" + profile : "");
+      const behavior = await env.ASTER_MEMORY.get("agent:behavior", "json") || { directives: [] };
+      const behaviorText = Array.isArray(behavior.directives) && behavior.directives.length ? "\\n\\nPersistent Aster behavior directives (apply unless they conflict with core safety rules):\\n" + behavior.directives.map((item,index) => (index + 1) + ". [" + item.scope + "] " + item.directive).join("\\n") : "";
+      const systemContent = SYSTEM_PROMPT + (profile ? "\\n\\nLong-term memory profile (user-editable):\\n" + profile : "") + behaviorText;
       const modelMessages = [{ role: "system", content: systemContent }, ...context];
       const latestUserMessage = body.message.trim();
       const requiresSearch = /\b(latest|current|today|tonight|yesterday|this week|this month|recent|news|research|sources?|look up|search the web|on the internet|as of now|right now|2026)\b/i.test(latestUserMessage);
