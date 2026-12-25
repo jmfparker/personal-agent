@@ -91,54 +91,94 @@ async function runNbaResearch(env) {
     const stamp = now.toISOString();
     const headers = { "Content-Type": "application/json" };
 
-    // Deterministic schedule authority: fetch the official NBA CDN scoreboard.
-    // Research-model agreement is never allowed to override this source.
-    const easternDate = new Intl.DateTimeFormat("en-CA", {
+    // Deterministic schedule authority: use NBA's scoreboard first, then ESPN's
+    // public scoreboard as an independent fallback if the NBA CDN blocks Workers.
+    const easternParts = new Intl.DateTimeFormat("en-US", {
       timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit"
-    }).format(now);
+    }).formatToParts(now);
+    const part = type => easternParts.find(item => item.type === type)?.value || "";
+    const easternDate = part("year") + "-" + part("month") + "-" + part("day");
     const nbaDateKey = easternDate.replace(/-/g, "");
+    const nextDate = new Date(Date.UTC(Number(part("year")), Number(part("month")) - 1, Number(part("day"))) + 86400000);
+    const nextDateKey = nextDate.toISOString().slice(0, 10).replace(/-/g, "");
     let officialSchedule = [];
     let scheduleVerified = false;
     let scheduleError = "";
+    let scheduleSource = "";
+    const classifyStatus = (state, tipUtc) => {
+      const tipMs = Date.parse(tipUtc || "");
+      const normalized = String(state ?? "").toLowerCase();
+      if (normalized === "3" || normalized === "post") return "completed";
+      if (normalized === "2" || normalized === "in") return "live";
+      if ((normalized === "1" || normalized === "pre") && Number.isFinite(tipMs) && tipMs > now.getTime()) return "upcoming";
+      if ((normalized === "1" || normalized === "pre") && Number.isFinite(tipMs) && tipMs <= now.getTime()) return "status_conflict";
+      return "unknown";
+    };
     try {
-      const scheduleResponse = await fetch(
+      const nbaResponse = await fetch(
         "https://cdn.nba.com/static/json/liveData/scoreboard/scoreboard_" + nbaDateKey + ".json",
-        { headers: { "User-Agent": "Mozilla/5.0 AsterNBAResearch/1.0", "Accept": "application/json" }, signal: AbortSignal.timeout(9000) }
+        { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36", "Accept": "application/json", "Referer": "https://www.nba.com/" }, signal: AbortSignal.timeout(8000) }
       );
-      if (!scheduleResponse.ok) throw new Error("NBA scoreboard HTTP " + scheduleResponse.status);
-      const scheduleData = await scheduleResponse.json();
-      const games = scheduleData?.scoreboard?.games;
-      if (!Array.isArray(games)) throw new Error("NBA scoreboard response did not contain a games array");
-      officialSchedule = games.map(game => {
-        const tipMs = Date.parse(game.gameTimeUTC || "");
-        const statusCode = Number(game.gameStatus);
-        let status = "unknown";
-        if (statusCode === 3) status = "completed";
-        else if (statusCode === 2) status = "live";
-        else if (statusCode === 1 && Number.isFinite(tipMs) && tipMs > now.getTime()) status = "upcoming";
-        else if (statusCode === 1 && Number.isFinite(tipMs) && tipMs <= now.getTime()) status = "status_conflict";
-        return {
-          gameId: String(game.gameId || ""),
-          away: String(game.awayTeam?.teamTricode || "").toUpperCase(),
-          home: String(game.homeTeam?.teamTricode || "").toUpperCase(),
-          awayName: String(game.awayTeam?.teamName || ""),
-          homeName: String(game.homeTeam?.teamName || ""),
-          tipUtc: game.gameTimeUTC || null,
-          tipEastern: game.gameEt || null,
-          status,
-          statusCode
-        };
-      }).filter(game => game.away && game.home && game.tipUtc);
-      if (!officialSchedule.length) throw new Error("NBA scoreboard contained no usable games");
+      if (!nbaResponse.ok) throw new Error("NBA CDN HTTP " + nbaResponse.status);
+      const nbaData = await nbaResponse.json();
+      const games = nbaData?.scoreboard?.games;
+      if (!Array.isArray(games)) throw new Error("NBA CDN response missing games array");
+      officialSchedule = games.map(game => ({
+        gameId: String(game.gameId || ""),
+        away: String(game.awayTeam?.teamTricode || "").toUpperCase(),
+        home: String(game.homeTeam?.teamTricode || "").toUpperCase(),
+        awayName: String(game.awayTeam?.teamName || ""),
+        homeName: String(game.homeTeam?.teamName || ""),
+        tipUtc: game.gameTimeUTC || null,
+        tipEastern: game.gameEt || null,
+        status: classifyStatus(game.gameStatus, game.gameTimeUTC),
+        statusCode: game.gameStatus,
+        source: "NBA official CDN"
+      })).filter(game => game.away && game.home && game.tipUtc);
+      if (!officialSchedule.length) throw new Error("NBA CDN returned no usable games");
       scheduleVerified = true;
-    } catch (error) {
-      scheduleError = String(error?.message || error).slice(0, 180);
-      officialSchedule = [];
+      scheduleSource = "NBA official CDN";
+    } catch (nbaError) {
+      scheduleError = String(nbaError?.message || nbaError).slice(0, 140);
+      try {
+        const espnUrl = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=" + nbaDateKey + "-" + nextDateKey + "&limit=100";
+        const espnResponse = await fetch(espnUrl, {
+          headers: { "Accept": "application/json", "User-Agent": "Mozilla/5.0 (compatible; AsterNBAResearch/1.0)" },
+          signal: AbortSignal.timeout(8000)
+        });
+        if (!espnResponse.ok) throw new Error("ESPN scoreboard HTTP " + espnResponse.status);
+        const espnData = await espnResponse.json();
+        if (!Array.isArray(espnData?.events)) throw new Error("ESPN response missing events array");
+        officialSchedule = espnData.events.map(event => {
+          const teams = event.competitions?.[0]?.competitors || [];
+          const away = teams.find(team => team.homeAway === "away");
+          const home = teams.find(team => team.homeAway === "home");
+          const tipUtc = event.date || null;
+          return {
+            gameId: String(event.id || ""),
+            away: String(away?.team?.abbreviation || "").toUpperCase(),
+            home: String(home?.team?.abbreviation || "").toUpperCase(),
+            awayName: String(away?.team?.displayName || away?.team?.name || ""),
+            homeName: String(home?.team?.displayName || home?.team?.name || ""),
+            tipUtc,
+            tipEastern: tipUtc ? new Date(tipUtc).toLocaleString("en-US", { timeZone: "America/New_York" }) + " ET" : null,
+            status: classifyStatus(event.status?.type?.state, tipUtc),
+            statusCode: event.status?.type?.state || "unknown",
+            source: "ESPN public scoreboard"
+          };
+        }).filter(game => game.away && game.home && game.tipUtc);
+        if (!officialSchedule.length) throw new Error("ESPN returned no usable games");
+        scheduleVerified = true;
+        scheduleSource = "ESPN public NBA scoreboard (fallback)";
+      } catch (espnError) {
+        scheduleError += "; ESPN fallback: " + String(espnError?.message || espnError).slice(0, 140);
+        officialSchedule = [];
+      }
     }
     const scheduleAuthority = scheduleVerified
-      ? "AUTHORITATIVE NBA CDN SCOREBOARD (fetched directly by Aster; do not override):\n" +
-        JSON.stringify({ fetchedAt: stamp, easternDate, games: officialSchedule })
-      : "AUTHORITATIVE NBA CDN SCOREBOARD UNAVAILABLE. Error: " + scheduleError +
+      ? "DETERMINISTIC NBA SCHEDULE (" + scheduleSource + "; fetched directly by Aster; do not override):\\n" +
+        JSON.stringify({ fetchedAt: stamp, easternDate, coverage: easternDate + " through next day", games: officialSchedule })
+      : "DETERMINISTIC NBA SCHEDULE SOURCES UNAVAILABLE. Errors: " + scheduleError +
         ". Schedule cannot be verified; no betting picks may be recommended.";
 
     const searchPass = async (label, instructions, maxTokens = 2600) => {
