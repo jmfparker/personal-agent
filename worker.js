@@ -578,7 +578,7 @@ export default {
             }
             const failure = "Scheduled task work could not complete (HTTP " + response.status + ").";
             await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "error", taskId: task.id, taskText: task.text, message: failure, createdAt: new Date().toISOString() }), { expirationTtl: 259200 });
-            await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ status: "error", taskId: task.id, taskText: task.text, message: failure, finishedAt: new Date().toISOString() }), { expirationTtl: 259200);
+            await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ status: "error", taskId: task.id, taskText: task.text, message: failure, finishedAt: new Date().toISOString() }), { expirationTtl: 259200 });
             await appendActivity(env, { type: "work_failed", taskId: task.id, taskText: task.text, summary: "Automatic work failed with HTTP " + response.status + "." });
           } else {
             const data = await response.json();
