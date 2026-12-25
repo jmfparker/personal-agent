@@ -67,10 +67,7 @@ async function recordMetric(env, event) {
     current.averageLatencyMs = Math.round(current.totalLatencyMs / current.requests);
     current.lastUpdated = new Date().toISOString();
     await env.ASTER_MEMORY.put(key, JSON.stringify(current), { expirationTtl: 60 * 60 * 24 * 14 });
-    const eventKey = "ops:events:" + day;
-    const events = await env.ASTER_MEMORY.get(eventKey, "json") || [];
-    events.push({ at: new Date().toISOString(), operation: event.operation, status: event.status, latencyMs: event.latencyMs, retry: !!event.retry, retrySkipped: !!event.retrySkipped, retryReason: event.retryReason || null, retryAfterMs: event.retryAfterMs || 0, quotaExhausted: !!event.quotaExhausted, totalTokens: event.totalTokens || 0 });
-    await env.ASTER_MEMORY.put(eventKey, JSON.stringify(events.slice(-100)), { expirationTtl: 60 * 60 * 24 * 7 });
+    // Keep one daily aggregate only; per-request event logs double KV writes.
   } catch {
     // Observability must never take down a successful agent request.
   }
