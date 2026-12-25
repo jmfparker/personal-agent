@@ -249,7 +249,7 @@ async function runNbaResearch(env) {
       ].join(" ")),
       searchPass("player", [
         "PLAYER / ROSTER / PROJECTION CONTEXT: Use ONLY the deterministic schedule JSON supplied below. Identify up to 15 plausible candidates from games whose status is upcoming and whose tipUtc is later than fetchedAt. For each candidate, verify the player's current team using the official team roster endpoint or NBA.com player profile. Return a concise research summary followed by exactly one machine-readable line beginning CANDIDATES_JSON: and a valid JSON object with a candidates array. Each candidate object MUST contain fullName, team (three-letter NBA abbreviation), opponent (three-letter NBA abbreviation), gameDate (YYYY-MM-DD in America/New_York for the scheduled tip), propCategory, reason, rosterSourceUrl, rosterSourceUpdatedAt, statsSourceUrl, statsSourceUpdatedAt, and recentStatsSummary. Never include a player from a completed, live, unknown, or uncertain game. Never guess team, opponent, date, roster status, or stats. If current roster membership or a stats source with a timestamp cannot be verified, omit that candidate. Use no prose-generated roster facts as substitutes for the JSON fields. If no candidates pass, return CANDIDATES_JSON: {"candidates":[]}."
-      ].join(" ")),
+      ].join(" ") + "\n\n" + scheduleAuthority),
 
     ]);
     // Enforce schedule and roster truth in code before any market lookup.
@@ -262,7 +262,8 @@ async function runNbaResearch(env) {
       const team = scheduleCheck.team;
       if (!rosterCache.has(team)) {
         rosterCache.set(team, (async () => {
-          const url = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/" + encodeURIComponent(team) + "/roster";
+          const espnTeam = ({ SAS: "SA", NOP: "NO", UTA: "UTAH" })[team] || team;
+          const url = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/" + encodeURIComponent(espnTeam) + "/roster";
           const response = await fetch(url, { headers: { "Accept": "application/json", "User-Agent": "Mozilla/5.0 (compatible; AsterRosterCheck/1.0)" }, signal: AbortSignal.timeout(7000) });
           if (!response.ok) throw new Error("ESPN roster HTTP " + response.status);
           const data = await response.json();
