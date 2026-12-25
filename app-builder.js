@@ -58,8 +58,8 @@ export async function handleStudio(request,env,url) {
       const planText=await groq(env,[
         {role:"system",content:"You are a senior product engineer. Convert the app idea into a practical, buildable product brief. Return ONLY valid JSON with keys: summary (string), stack (string), features (array of 4-8 strings), milestones (array of 4-8 objects with title and detail), dataModel (array of strings), risks (array of strings). Prefer a simple, inexpensive web stack. Do not promise integrations that require credentials."},
         {role:"user",content:"App name: "+name+"\nIdea: "+description}
-      ],1600);
-      const plan=parseJson(planText);
+      ],1600,"app_builder_plan");
+      const plan=parseJson(planText,"product planning");
       const project={id:crypto.randomUUID(),name,slug:slugify(name),description,plan,status:"planned",createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),draftFiles:[],versions:[]};
       await saveProject(env,project);
       return json({ok:true,project});
@@ -78,9 +78,10 @@ export async function handleStudio(request,env,url) {
       const generated=await groq(env,[
         {role:"system",content:"You are Aster's senior full-stack engineer. Generate a complete, runnable first version of the requested web app. Return ONLY valid JSON: {files:[{path:string,content:string}],notes:string}. Include package.json, README.md, source files, and a GitHub Actions CI workflow at .github/workflows/ci.yml that runs npm ci (or npm install if no lockfile), npm test when a test script exists, npm run build when a build script exists, and uploads dist/build as a 7-day artifact when present. Use a small, secure, maintainable stack; avoid unnecessary dependencies. Include useful tests. Never include secrets, credentials, real personal data, or destructive scripts. Keep each file under 25000 characters and total generated output concise enough to review. Do not claim tests were run. For a browser app, ensure it can be built by GitHub Actions."},
         {role:"user",content:"Build the first working version of this app.\nName: "+project.name+"\nDescription: "+project.description+"\nApproved product brief: "+JSON.stringify(project.plan)+"\nAdditional instructions: "+extra}
-      ],6500);
-      const parsed=parseJson(generated);
+      ],6500,"app_builder_generate");
+      const parsed=parseJson(generated,"source-code generation");
       if(!Array.isArray(parsed.files)||parsed.files.length<2||parsed.files.length>25) return json({error:"The generated file set was incomplete or too large. Try again with a smaller first milestone."},502);
+      if(parsed.files.some(f=>!f||typeof f.path!=="string"||typeof f.content!=="string")) return json({error:"The AI returned an invalid file entry. No files were saved; try generating a smaller first version."},502);
       const files=parsed.files.map(f=>({path:String(f.path||""),content:String(f.content||"")})); 
       for(const f of files) {
         if(!f.path||f.path.startsWith("/")||f.path.includes("..")||f.path.length>180||f.content.length>25000) return json({error:"A generated file failed path or size validation. No files were saved."},502);
