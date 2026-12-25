@@ -93,7 +93,9 @@ async function verifySourceLinks(text) {
       if (result.finalUrl && result.finalUrl !== result.url) output = output.split(result.url).join(result.finalUrl);
     } else if (result.ok === "unverified") {
       // Keep usable source links when automated fetching is blocked, but disclose the limitation.
-      const marked = result.full.replace(/^\\[([^\\]]+)\\]\\((https?:\\/\\/[^)\\s]+)\\)$/, "[$1 — page fetch blocked; not independently verified]($2)");
+      const marked = result.full.includes("](")
+        ? result.full.replace("](", " — page fetch blocked; not independently verified](")
+        : result.full;
       output = output.split(result.full).join(marked);
     } else {
       output = output.split(result.full).join("[source link omitted — page title or URL did not pass verification]");
