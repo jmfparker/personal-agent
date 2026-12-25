@@ -43,34 +43,37 @@ footer{font-size:11px;color:#777e89;text-align:center;padding:0 8px 8px}
 <header><div><div class="brand">Aster</div><div class="status" id="status">Your independent AI assistant</div></div><button id="clear" type="button">Clear chat</button></header>
 <main><div id="messages"><div id="intro">I'm Aster.<br>What would you like to work on?</div></div>
 <form id="form"><textarea id="input" rows="1" placeholder="Message Aster..." aria-label="Message Aster"></textarea><button id="send" type="submit">Send</button></form>
-<footer>Chat history stays in this browser. Avoid sharing highly sensitive information.</footer></main>
+<footer>Your conversation is saved privately so it follows you between sessions.</footer></main>
 <div id="login"><div class="loginbox"><h1>Talk to Aster</h1><p>Enter your private access password to open your chat.</p><form id="loginform"><input id="password" type="password" autocomplete="current-password" placeholder="Access password" required><button type="submit">Unlock Aster</button></form><div id="error"></div><p class="hint">Your password is kept only for this browser session.</p></div></div>
 <script>
 (function(){
 const $=id=>document.getElementById(id);
 let token=sessionStorage.getItem("aster_access")||"";
 let history=[];
-try{history=JSON.parse(localStorage.getItem("aster_chat")||"[]");if(!Array.isArray(history))history=[];}catch(e){history=[];}
 function save(){localStorage.setItem("aster_chat",JSON.stringify(history.slice(-40)));}
+async function loadHistory(){
+ try{const r=await fetch("/history",{headers:{"Authorization":"Bearer "+token}});const d=await r.json();if(r.status===401){sessionStorage.removeItem("aster_access");token="";$("login").style.display="flex";return;}if(!r.ok)throw new Error(d.error||"Could not load saved chat.");history=Array.isArray(d.messages)?d.messages:[];save();draw();$("status").textContent="Saved conversation loaded";}
+ catch(e){$("status").textContent="Could not load saved conversation";}
+}
 function draw(){
 $("messages").innerHTML="";
 if(!history.length){const intro=document.createElement("div");intro.id="intro";intro.innerHTML="I'm Aster.<br>What would you like to work on?";$("messages").appendChild(intro);return;}
 history.forEach(m=>{const el=document.createElement("div");el.className="msg "+(m.role==="user"?"user":"assistant");el.textContent=m.content;$("messages").appendChild(el);});
 $("messages").scrollTop=$("messages").scrollHeight;
 }
-function unlock(value){token=value;sessionStorage.setItem("aster_access",token);$("login").style.display="none";$("status").textContent="Connected when you send a message";draw();}
-if(token){$("login").style.display="none";draw();}
+async function unlock(value){token=value;sessionStorage.setItem("aster_access",token);$("login").style.display="none";$("status").textContent="Loading saved conversation...";await loadHistory();}
+if(token){$("login").style.display="none";loadHistory();}
 $("loginform").addEventListener("submit",e=>{e.preventDefault();unlock($("password").value);$("password").value="";});
-$("clear").addEventListener("click",()=>{if(confirm("Delete the chat history saved in this browser?")){history=[];save();draw();}});
+$("clear").addEventListener("click",async()=>{if(confirm("Delete Aster's saved conversation permanently?")){try{const r=await fetch("/history",{method:"DELETE",headers:{"Authorization":"Bearer "+token}});if(!r.ok)throw new Error("Could not clear saved history.");history=[];save();draw();$("status").textContent="Saved conversation cleared";}catch(e){$("status").textContent=e.message;}}});
 $("form").addEventListener("submit",async e=>{
 e.preventDefault();const value=$("input").value.trim();if(!value||$("send").disabled)return;
-history.push({role:"user",content:value});save();draw();$("input").value="";$("send").disabled=true;$("status").textContent="Aster is thinking...";
+$("input").value="";$("send").disabled=true;$("status").textContent="Aster is thinking...";
 try{
-const response=await fetch("/chat",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({messages:history.slice(-20)})});
+const response=await fetch("/chat",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({message:value})});
 const data=await response.json();
 if(response.status===401){sessionStorage.removeItem("aster_access");token="";$("login").style.display="flex";throw new Error("Access password not accepted. Please unlock again.");}
 if(!response.ok)throw new Error(data.error||"Request failed.");
-history.push({role:"assistant",content:data.reply});save();draw();$("status").textContent="Ready";
+history=Array.isArray(data.messages)?data.messages:[...history,{role:"user",content:value},{role:"assistant",content:data.reply}];save();draw();$("status").textContent="Ready";
 }catch(err){const el=document.createElement("div");el.className="msg assistant";el.textContent="I couldn't respond: "+err.message;$("messages").appendChild(el);$("status").textContent="Connection issue";}
 finally{$("send").disabled=false;$("input").focus();}
 });
@@ -91,66 +94,72 @@ export default {
         "referrer-policy": "no-referrer"
       }});
     }
-    if (request.method !== "POST" || url.pathname !== "/chat") {
-      return new Response("Not found", { status: 404 });
-    }
-    if (!env.GROQ_API_KEY || !env.ASTER_ACCESS_PASSWORD) {
-      const availableNames = Object.keys(env).sort();
-      return Response.json({ error: "Aster config check: GROQ_API_KEY " + (env.GROQ_API_KEY ? "present" : "MISSING") + "; ASTER_ACCESS_PASSWORD " + (env.ASTER_ACCESS_PASSWORD ? "present" : "MISSING") + ". Runtime bindings visible to this Worker: " + (availableNames.join(", ") || "(none)") }, { status: 503 });
+    if (!["/chat", "/history"].includes(url.pathname)) return new Response("Not found", { status: 404 });
+    if (!env.GROQ_API_KEY || !env.ASTER_ACCESS_PASSWORD || !env.ASTER_MEMORY) {
+      const missing = [!env.GROQ_API_KEY && "GROQ_API_KEY", !env.ASTER_ACCESS_PASSWORD && "ASTER_ACCESS_PASSWORD", !env.ASTER_MEMORY && "ASTER_MEMORY KV binding"].filter(Boolean);
+      return Response.json({ error: "Aster is not fully configured: " + missing.join(", ") + " missing." }, { status: 503 });
     }
     const auth = request.headers.get("Authorization") || "";
     const supplied = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-    if (supplied.length !== env.ASTER_ACCESS_PASSWORD.length ||
-        supplied !== env.ASTER_ACCESS_PASSWORD) {
+    if (supplied.length !== env.ASTER_ACCESS_PASSWORD.length || supplied !== env.ASTER_ACCESS_PASSWORD) {
       return Response.json({ error: "Access password not accepted." }, { status: 401 });
     }
+    const memoryKey = "conversation:main";
+    if (url.pathname === "/history" && request.method === "GET") {
+      try {
+        const saved = await env.ASTER_MEMORY.get(memoryKey, "json");
+        return Response.json({ messages: Array.isArray(saved) ? saved : [] });
+      } catch {
+        return Response.json({ error: "Could not read saved conversation." }, { status: 500 });
+      }
+    }
+    if (url.pathname === "/history" && request.method === "DELETE") {
+      try {
+        await env.ASTER_MEMORY.delete(memoryKey);
+        return Response.json({ ok: true, messages: [] });
+      } catch {
+        return Response.json({ error: "Could not clear saved conversation." }, { status: 500 });
+      }
+    }
+    if (request.method !== "POST" || url.pathname !== "/chat") return new Response("Not found", { status: 404 });
     const length = Number(request.headers.get("content-length") || "0");
-    if (length > 24000) return Response.json({ error: "Message is too large." }, { status: 413 });
+    if (length > 8000) return Response.json({ error: "Message is too large." }, { status: 413 });
     let body;
     try { body = await request.json(); } catch {
       return Response.json({ error: "Invalid request." }, { status: 400 });
     }
-    if (!Array.isArray(body.messages) || body.messages.length < 1 || body.messages.length > 20) {
-      return Response.json({ error: "Send between 1 and 20 messages." }, { status: 400 });
-    }
-    const messages = [];
-    for (const item of body.messages) {
-      if (!item || !["user", "assistant"].includes(item.role) ||
-          typeof item.content !== "string" || item.content.length > 4000) {
-        return Response.json({ error: "Invalid message format." }, { status: 400 });
-      }
-      messages.push({ role: item.role, content: item.content });
-    }
-    if (messages[messages.length - 1].role !== "user") {
-      return Response.json({ error: "The last message must be from you." }, { status: 400 });
+    if (typeof body.message !== "string" || !body.message.trim() || body.message.length > 4000) {
+      return Response.json({ error: "Send one message of up to 4,000 characters." }, { status: 400 });
     }
     try {
+      const saved = await env.ASTER_MEMORY.get(memoryKey, "json");
+      const messages = Array.isArray(saved) ? saved : [];
+      messages.push({ role: "user", content: body.message.trim() });
+      const context = messages.slice(-40);
       const upstream = await fetch(GROQ_URL, {
         method: "POST",
         headers: {
           "Authorization": "Bearer " + env.GROQ_API_KEY,
           "Content-Type": "application/json",
-          "User-Agent": "AsterPersonalAgent/0.2"
+          "User-Agent": "AsterPersonalAgent/0.3"
         },
         body: JSON.stringify({
           model: MODEL,
-          messages: [{ role: "system", content: SYSTEM_PROMPT }, ...messages],
+          messages: [{ role: "system", content: SYSTEM_PROMPT }, ...context],
           temperature: 0.7,
           max_tokens: 900
         })
       });
       const result = await upstream.json();
-      if (!upstream.ok) {
-        return Response.json({ error: "Groq request failed (HTTP " + upstream.status + ")." }, { status: 502 });
-      }
-      const reply = result && result.choices && result.choices[0] &&
-        result.choices[0].message && result.choices[0].message.content;
-      if (typeof reply !== "string") {
-        return Response.json({ error: "Groq returned an unexpected response." }, { status: 502 });
-      }
-      return Response.json({ reply });
+      if (!upstream.ok) return Response.json({ error: "Groq request failed (HTTP " + upstream.status + ")." }, { status: 502 });
+      const reply = result && result.choices && result.choices[0] && result.choices[0].message && result.choices[0].message.content;
+      if (typeof reply !== "string") return Response.json({ error: "Groq returned an unexpected response." }, { status: 502 });
+      context.push({ role: "assistant", content: reply });
+      const finalMessages = context.slice(-40);
+      await env.ASTER_MEMORY.put(memoryKey, JSON.stringify(finalMessages));
+      return Response.json({ reply, messages: finalMessages });
     } catch {
-      return Response.json({ error: "Could not reach Groq. Try again shortly." }, { status: 502 });
+      return Response.json({ error: "Could not reach Groq or save your conversation. Try again shortly." }, { status: 502 });
     }
   }
 };
