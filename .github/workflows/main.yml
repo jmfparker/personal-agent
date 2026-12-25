@@ -28,8 +28,12 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Check chat worker syntax
-        run: node --check worker.js
+      - name: Check JavaScript syntax
+        run: |
+          node --check worker.js
+          node --check runtime.js
+      - name: Run resilience and cache tests
+        run: node --test runtime.test.js
 
       - name: Run Aster
         if: github.event_name == 'workflow_dispatch'
