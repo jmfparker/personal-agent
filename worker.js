@@ -606,18 +606,14 @@ export default {
           break;
         }
         modelMessages.push(assistantMessage);
-        for (const call of calls.slice(0, 3)) {
-          if (!call.function || call.function.name !== "web_search") continue;
+        const searchJobs = calls.slice(0, 3).filter(call => call.function && call.function.name === "web_search").map(async call => {
           let args = {};
           try { args = JSON.parse(call.function.arguments || "{}"); } catch {}
           const query = typeof args.query === "string" ? args.query.trim().slice(0, 300) : "";
           const searchResults = query ? (await cachedJson(env, "web-search:" + query.toLowerCase(), 900, () => searchPublicWeb(query))).value : [];
-          modelMessages.push({
-            role: "tool",
-            tool_call_id: call.id,
-            content: JSON.stringify({ query, results: searchResults })
-          });
-        }
+          return { role: "tool", tool_call_id: call.id, content: JSON.stringify({ query, results: searchResults }) };
+        });
+        modelMessages.push(...await Promise.all(searchJobs));
       }
       // If the search/tool loop reaches its limit, make one final plain-answer request.
       if (typeof reply !== "string" || !reply.trim()) {
