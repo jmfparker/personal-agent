@@ -259,6 +259,31 @@ export default {
           });
         }
       }
+      // If the search/tool loop reaches its limit, make one final plain-answer request.
+      if (typeof reply !== "string" || !reply.trim()) {
+        const finalAttempt = await fetch(GROQ_URL, {
+          method: "POST",
+          headers: {
+            "Authorization": "Bearer " + env.GROQ_API_KEY,
+            "Content-Type": "application/json",
+            "User-Agent": "AsterPersonalAgent/0.5"
+          },
+          body: JSON.stringify({
+            model: MODEL,
+            messages: [
+              ...modelMessages,
+              { role: "system", content: "Stop searching. Use the information already gathered to give the user the best concise answer you can. If the search results were insufficient, say so plainly. Do not call tools." }
+            ],
+            temperature: 0.7,
+            max_tokens: 900
+          })
+        });
+        if (finalAttempt.ok) {
+          const finalData = await finalAttempt.json();
+          reply = finalData && finalData.choices && finalData.choices[0] &&
+            finalData.choices[0].message && finalData.choices[0].message.content || "";
+        }
+      }
       if (typeof reply !== "string" || !reply.trim()) return Response.json({ error: "Aster could not complete the response. Please try again." }, { status: 502 });
       context.push({ role: "assistant", content: reply });
       const finalMessages = context.slice(-40);
