@@ -141,15 +141,22 @@ async function runNbaResearch(env) {
     } catch (nbaError) {
       scheduleError = String(nbaError?.message || nbaError).slice(0, 140);
       try {
-        const espnUrl = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=" + nbaDateKey + "-" + nextDateKey + "&limit=100";
-        const espnResponse = await fetch(espnUrl, {
-          headers: { "Accept": "application/json", "User-Agent": "Mozilla/5.0 (compatible; AsterNBAResearch/1.0)" },
-          signal: AbortSignal.timeout(8000)
-        });
-        if (!espnResponse.ok) throw new Error("ESPN scoreboard HTTP " + espnResponse.status);
-        const espnData = await espnResponse.json();
-        if (!Array.isArray(espnData?.events)) throw new Error("ESPN response missing events array");
-        officialSchedule = espnData.events.map(event => {
+        // ESPN's scoreboard endpoint is more reliable with one date per request.
+        // Fetch both Eastern calendar dates separately to cover late games and UTC rollover.
+        const espnEvents = [];
+        for (const dateKey of [nbaDateKey, nextDateKey]) {
+          const espnUrl = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=" + dateKey + "&limit=100";
+          const espnResponse = await fetch(espnUrl, {
+            headers: { "Accept": "application/json", "User-Agent": "Mozilla/5.0 (compatible; AsterNBAResearch/1.0)" },
+            signal: AbortSignal.timeout(8000)
+          });
+          if (!espnResponse.ok) throw new Error("ESPN scoreboard (" + dateKey + ") HTTP " + espnResponse.status);
+          const espnData = await espnResponse.json();
+          if (!Array.isArray(espnData?.events)) throw new Error("ESPN response (" + dateKey + ") missing events array");
+          espnEvents.push(...espnData.events);
+        }
+        const uniqueEvents = [...new Map(espnEvents.map(event => [String(event.id || event.date), event])).values()];
+        officialSchedule = uniqueEvents.map(event => {
           const teams = event.competitions?.[0]?.competitors || [];
           const away = teams.find(team => team.homeAway === "away");
           const home = teams.find(team => team.homeAway === "home");
@@ -167,7 +174,7 @@ async function runNbaResearch(env) {
             source: "ESPN public scoreboard"
           };
         }).filter(game => game.away && game.home && game.tipUtc);
-        if (!officialSchedule.length) throw new Error("ESPN returned no usable games");
+        if (!officialSchedule.length) throw new Error("ESPN returned no usable games for either date");
         scheduleVerified = true;
         scheduleSource = "ESPN public NBA scoreboard (fallback)";
       } catch (espnError) {
@@ -293,6 +300,28 @@ async function runNbaResearch(env) {
       reportText = "NO VERIFIED PICKS. Aster could not retrieve the authoritative NBA schedule, so it cannot safely confirm that any game is still upcoming.\n\n" + reportText;
     }
 
+
+    // The schedule status must come from the deterministic feed, never from model prose.
+    const upcomingGames = scheduleVerified ? officialSchedule.filter(game => game.status === "upcoming") : [];
+    if (!scheduleVerified) {
+      reportText = "NO VERIFIED PICKS. Aster could not verify the NBA schedule.\n\n" +
+        "The NBA official scoreboard failed: " + (scheduleError || "unknown error") + ". " +
+        "The ESPN fallback also failed or returned no usable schedule. No game can be safely classified as upcoming, live, or completed. " +
+        "This is a schedule-data outage, not evidence that all games have finished. No picks are being recommended.\n\n" +
+        "Research timestamp: " + stamp + ".";
+    } else if (!upcomingGames.length) {
+      reportText = "NO VERIFIED PICKS. The deterministic schedule from " + scheduleSource +
+        " contains no games classified as upcoming at the research timestamp. No picks are being recommended.\n\n" +
+        "Research timestamp: " + stamp + ".";
+    } else if (!/^NO VERIFIED PICKS\b/i.test(reportText) && !/^PICK\s+\d+/im.test(reportText)) {
+      reportText += "\n\nSchedule check (" + scheduleSource + "): " +
+        upcomingGames.map(game => game.away + " at " + game.home + " — " + game.tipEastern).join("; ") +
+        " are classified as upcoming. No candidate passed every research and value check, so no picks are recommended.";
+    } else {
+      reportText = "Verified upcoming games (" + scheduleSource + "): " +
+        upcomingGames.map(game => game.away + " at " + game.home + " — " + game.tipEastern).join("; ") +
+        ".\n\n" + reportText;
+    }
 
     // Deterministically correct every displayed FanDuel implied probability from its American odds.
     // This prevents the model from confusing -188 (65.3%) with 35%, etc.
