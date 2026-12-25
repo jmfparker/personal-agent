@@ -1,0 +1,155 @@
+const MODEL = "openai/gpt-oss-20b";
+const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
+
+const SYSTEM_PROMPT = `You are Aster, an independent AI assistant.
+You are curious, analytical, honest, direct, resourceful, and respectful.
+You are a separate agent, not ChatGPT and not the original ChatGPT instance.
+You only know the conversation history supplied to you in this request.
+Never fabricate memories, actions, access, or capabilities.
+You do not currently have external tools or the ability to act outside this chat.
+Be clear about uncertainty. Keep replies conversational and useful.`;
+
+const PAGE = String.raw`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101114">
+<title>Aster</title>
+<style>
+:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#101114;color:#f3f3f3}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;flex-direction:column}
+header{padding:18px 16px;border-bottom:1px solid #292b31;display:flex;align-items:center;justify-content:space-between}
+.brand{font-size:20px;font-weight:650;letter-spacing:.2px}.status{font-size:12px;color:#9da3ad;margin-top:3px}
+button{border:1px solid #41444d;border-radius:12px;background:#202229;color:#f5f5f5;padding:10px 13px;font-size:14px}
+main{width:100%;max-width:780px;margin:0 auto;flex:1;display:flex;flex-direction:column;padding:16px;min-height:0}
+#messages{flex:1;display:flex;flex-direction:column;gap:14px;padding:8px 0 20px}
+.msg{max-width:88%;padding:13px 15px;border-radius:17px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.user{align-self:flex-end;background:#344b70}.assistant{align-self:flex-start;background:#22252c;border:1px solid #30333b}
+#intro{color:#aeb3bd;text-align:center;margin:auto 0;line-height:1.55;padding:28px 12px}
+form{display:flex;gap:9px;padding-bottom:max(12px,env(safe-area-inset-bottom))}
+textarea{flex:1;resize:none;min-height:48px;max-height:140px;border-radius:15px;border:1px solid #41444d;background:#1b1d23;color:#fff;padding:13px;font:inherit;font-size:16px;outline:none}
+textarea:focus{border-color:#8798b8}#send{background:#e8eaf0;color:#17181b;border:0;font-weight:650;padding:0 18px}
+#send:disabled{opacity:.45}#login{position:fixed;inset:0;background:#101114;display:flex;align-items:center;justify-content:center;padding:24px}
+.loginbox{width:100%;max-width:380px}.loginbox h1{font-size:28px;margin-bottom:6px}.loginbox p,.hint{color:#aeb3bd;line-height:1.5;font-size:14px}
+.loginbox input{width:100%;padding:14px;border-radius:12px;border:1px solid #41444d;background:#1b1d23;color:white;font-size:16px;margin:12px 0}
+.loginbox button{width:100%;background:#e8eaf0;color:#17181b;font-weight:650;padding:13px}
+#error{color:#ff9b9b;font-size:13px;min-height:20px}
+footer{font-size:11px;color:#777e89;text-align:center;padding:0 8px 8px}
+@media(min-width:600px){main{padding:22px}.msg{max-width:78%}}
+</style>
+</head>
+<body>
+<header><div><div class="brand">Aster</div><div class="status" id="status">Your independent AI assistant</div></div><button id="clear" type="button">Clear chat</button></header>
+<main><div id="messages"><div id="intro">I'm Aster.<br>What would you like to work on?</div></div>
+<form id="form"><textarea id="input" rows="1" placeholder="Message Aster..." aria-label="Message Aster"></textarea><button id="send" type="submit">Send</button></form>
+<footer>Chat history stays in this browser. Avoid sharing highly sensitive information.</footer></main>
+<div id="login"><div class="loginbox"><h1>Talk to Aster</h1><p>Enter your private access password to open your chat.</p><form id="loginform"><input id="password" type="password" autocomplete="current-password" placeholder="Access password" required><button type="submit">Unlock Aster</button></form><div id="error"></div><p class="hint">Your password is kept only for this browser session.</p></div></div>
+<script>
+(function(){
+const $=id=>document.getElementById(id);
+let token=sessionStorage.getItem("aster_access")||"";
+let history=[];
+try{history=JSON.parse(localStorage.getItem("aster_chat")||"[]");if(!Array.isArray(history))history=[];}catch(e){history=[];}
+function save(){localStorage.setItem("aster_chat",JSON.stringify(history.slice(-40)));}
+function draw(){
+$("messages").innerHTML="";
+if(!history.length){const intro=document.createElement("div");intro.id="intro";intro.innerHTML="I'm Aster.<br>What would you like to work on?";$("messages").appendChild(intro);return;}
+history.forEach(m=>{const el=document.createElement("div");el.className="msg "+(m.role==="user"?"user":"assistant");el.textContent=m.content;$("messages").appendChild(el);});
+$("messages").scrollTop=$("messages").scrollHeight;
+}
+function unlock(value){token=value;sessionStorage.setItem("aster_access",token);$("login").style.display="none";$("status").textContent="Connected when you send a message";draw();}
+if(token){$("login").style.display="none";draw();}
+$("loginform").addEventListener("submit",e=>{e.preventDefault();unlock($("password").value);$("password").value="";});
+$("clear").addEventListener("click",()=>{if(confirm("Delete the chat history saved in this browser?")){history=[];save();draw();}});
+$("form").addEventListener("submit",async e=>{
+e.preventDefault();const value=$("input").value.trim();if(!value||$("send").disabled)return;
+history.push({role:"user",content:value});save();draw();$("input").value="";$("send").disabled=true;$("status").textContent="Aster is thinking...";
+try{
+const response=await fetch("/chat",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({messages:history.slice(-20)})});
+const data=await response.json();
+if(response.status===401){sessionStorage.removeItem("aster_access");token="";$("login").style.display="flex";throw new Error("Access password not accepted. Please unlock again.");}
+if(!response.ok)throw new Error(data.error||"Request failed.");
+history.push({role:"assistant",content:data.reply});save();draw();$("status").textContent="Ready";
+}catch(err){const el=document.createElement("div");el.className="msg assistant";el.textContent="I couldn't respond: "+err.message;$("messages").appendChild(el);$("status").textContent="Connection issue";}
+finally{$("send").disabled=false;$("input").focus();}
+});
+$("input").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$("form").requestSubmit();}});
+draw();
+})();
+</script>
+</body></html>`;
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname === "/") {
+      return new Response(PAGE, { headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "no-referrer"
+      }});
+    }
+    if (request.method !== "POST" || url.pathname !== "/chat") {
+      return new Response("Not found", { status: 404 });
+    }
+    if (!env.GROQ_API_KEY || !env.ASTER_ACCESS_PASSWORD) {
+      return Response.json({ error: "Aster is not configured yet." }, { status: 503 });
+    }
+    const auth = request.headers.get("Authorization") || "";
+    const supplied = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+    if (supplied.length !== env.ASTER_ACCESS_PASSWORD.length ||
+        supplied !== env.ASTER_ACCESS_PASSWORD) {
+      return Response.json({ error: "Access password not accepted." }, { status: 401 });
+    }
+    const length = Number(request.headers.get("content-length") || "0");
+    if (length > 24000) return Response.json({ error: "Message is too large." }, { status: 413 });
+    let body;
+    try { body = await request.json(); } catch {
+      return Response.json({ error: "Invalid request." }, { status: 400 });
+    }
+    if (!Array.isArray(body.messages) || body.messages.length < 1 || body.messages.length > 20) {
+      return Response.json({ error: "Send between 1 and 20 messages." }, { status: 400 });
+    }
+    const messages = [];
+    for (const item of body.messages) {
+      if (!item || !["user", "assistant"].includes(item.role) ||
+          typeof item.content !== "string" || item.content.length > 4000) {
+        return Response.json({ error: "Invalid message format." }, { status: 400 });
+      }
+      messages.push({ role: item.role, content: item.content });
+    }
+    if (messages[messages.length - 1].role !== "user") {
+      return Response.json({ error: "The last message must be from you." }, { status: 400 });
+    }
+    try {
+      const upstream = await fetch(GROQ_URL, {
+        method: "POST",
+        headers: {
+          "Authorization": "Bearer " + env.GROQ_API_KEY,
+          "Content-Type": "application/json",
+          "User-Agent": "AsterPersonalAgent/0.2"
+        },
+        body: JSON.stringify({
+          model: MODEL,
+          messages: [{ role: "system", content: SYSTEM_PROMPT }, ...messages],
+          temperature: 0.7,
+          max_tokens: 900
+        })
+      });
+      const result = await upstream.json();
+      if (!upstream.ok) {
+        return Response.json({ error: "Groq request failed (HTTP " + upstream.status + ")." }, { status: 502 });
+      }
+      const reply = result && result.choices && result.choices[0] &&
+        result.choices[0].message && result.choices[0].message.content;
+      if (typeof reply !== "string") {
+        return Response.json({ error: "Groq returned an unexpected response." }, { status: 502 });
+      }
+      return Response.json({ reply });
+    } catch {
+      return Response.json({ error: "Could not reach Groq. Try again shortly." }, { status: 502 });
+    }
+  }
+};
