@@ -251,7 +251,7 @@ export default {
           })
         });
         const result = await upstream.json();
-        if (!upstream.ok) return Response.json({ error: "Groq request failed (HTTP " + upstream.status + ")." }, { status: 502 });
+        if (!upstream.ok) return Response.json({ error: "Groq request failed (HTTP " + upstream.status + "): " + JSON.stringify(result && result.error ? result.error : result).slice(0, 1200) }, { status: 502 });
         const assistantMessage = result && result.choices && result.choices[0] && result.choices[0].message;
         if (!assistantMessage) return Response.json({ error: "Groq returned an unexpected response." }, { status: 502 });
         const calls = Array.isArray(assistantMessage.tool_calls) ? assistantMessage.tool_calls : [];
