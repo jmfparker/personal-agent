@@ -271,7 +271,11 @@ export default {
         "referrer-policy": "no-referrer"
       }});
     }
-    // Safe deployment diagnostic: exposes configuration presence and password length only, never its value.\n    if (request.method === "GET" && url.pathname === "/diagnostic") {\n      const configuredPassword = typeof env.ASTER_ACCESS_PASSWORD === "string" ? env.ASTER_ACCESS_PASSWORD.trim() : "";\n      return Response.json({ app: "Aster", deployment: "auth-diagnostic-2026-12-25", passwordConfigured: configuredPassword.length > 0, passwordLength: configuredPassword.length, memoryBindingConfigured: !!env.ASTER_MEMORY, groqConfigured: !!env.GROQ_API_KEY }, { headers: { "cache-control": "no-store" } });\n    }\n    if (!["/chat", "/history", "/memory", "/briefing"].includes(url.pathname)) return new Response("Not found", { status: 404 });
+    // Safe deployment diagnostic: exposes configuration presence and password length only, never its value.
+    if (request.method === "GET" && url.pathname === "/diagnostic") {
+      const configuredPassword = typeof env.ASTER_ACCESS_PASSWORD === "string" ? env.ASTER_ACCESS_PASSWORD.trim() : "";
+      return Response.json({ app: "Aster", deployment: "auth-diagnostic-2026-12-25", passwordConfigured: configuredPassword.length > 0, passwordLength: configuredPassword.length, memoryBindingConfigured: !!env.ASTER_MEMORY, groqConfigured: !!env.GROQ_API_KEY }, { headers: { "cache-control": "no-store" } });
+    }\n    if (!["/chat", "/history", "/memory", "/briefing"].includes(url.pathname)) return new Response("Not found", { status: 404 });
     if (!env.GROQ_API_KEY || !env.ASTER_ACCESS_PASSWORD || !env.ASTER_MEMORY) {
       const missing = [!env.GROQ_API_KEY && "GROQ_API_KEY", !env.ASTER_ACCESS_PASSWORD && "ASTER_ACCESS_PASSWORD", !env.ASTER_MEMORY && "ASTER_MEMORY KV binding"].filter(Boolean);
       return Response.json({ error: "Aster is not fully configured: " + missing.join(", ") + " missing." }, { status: 503 });
