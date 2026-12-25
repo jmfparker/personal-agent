@@ -219,19 +219,23 @@ export default {
       const modelMessages = [{ role: "system", content: systemContent }, ...context];
       const latestUserMessage = body.message.trim();
       const requiresSearch = /\b(latest|current|today|tonight|yesterday|this week|this month|recent|news|research|sources?|look up|search the web|on the internet|as of now|right now|2026)\b/i.test(latestUserMessage);
-      const tools = [{
-        type: "function",
-        function: {
-          name: "web_search",
-          description: "Search the public web for current information. Use focused search queries.",
-          parameters: {
-            type: "object",
-            properties: { query: { type: "string", description: "The web search query" } },
-            required: ["query"],
-            additionalProperties: false
-          }
-        }
-      }];
+      // Use Groq's server-side browser search for live queries. It avoids
+      // fragile model-generated JSON arguments and requires no search API key.
+      const tools = requiresSearch
+        ? [{ type: "browser_search" }]
+        : [{
+            type: "function",
+            function: {
+              name: "web_search",
+              description: "Search the public web for current information. Use focused search queries.",
+              parameters: {
+                type: "object",
+                properties: { query: { type: "string", description: "The web search query" } },
+                required: ["query"],
+                additionalProperties: false
+              }
+            }
+          }];
       let reply = "";
       for (let turn = 0; turn < 4; turn++) {
         let upstream;
@@ -251,8 +255,8 @@ export default {
               messages: modelMessages,
               tools,
               tool_choice: requiresSearch ? "required" : "auto",
-              temperature: [0.2, 0.1, 0][attempt],
-              max_tokens: 900
+              temperature: requiresSearch ? 1 : [0.2, 0.1, 0][attempt],
+              ...(requiresSearch ? { reasoning_effort: "low", max_completion_tokens: 1400 } : { max_tokens: 900 })
             })
           });
           result = await upstream.json();
