@@ -191,3 +191,28 @@ export function marketCategoryMatches(category, text) {
   const haystack = normalize(text);
   return Boolean(key) && allowed.some(alias => alias && haystack.includes(normalize(alias)));
 }
+
+export const SUPPORTED_NBA_SPORTBOOKS = Object.freeze([
+  "FanDuel", "DraftKings", "BetMGM", "Caesars", "bet365", "ESPN BET",
+  "Fanatics Sportsbook", "Hard Rock Bet", "BetRivers", "Bally Bet",
+  "theScore Bet", "Circa Sports", "SuperBook", "Betfred"
+]);
+
+export function normalizeSportsbook(value) {
+  const normalized = String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const aliases = {
+    fanduel: "fanduel", draftkings: "draftkings", betmgm: "betmgm",
+    caesars: "caesars", bet365: "bet365", espnbet: "espnbet",
+    fanatics: "fanatics", fanaticssportsbook: "fanatics",
+    hardrock: "hardrock", hardrockbet: "hardrock",
+    betrivers: "betrivers", ballybet: "ballybet",
+    thescore: "thescore", thescorebet: "thescore",
+    circa: "circa", circasports: "circa",
+    superbook: "superbook", betfred: "betfred"
+  };
+  return aliases[normalized] || "";
+}
+
+export function isSupportedSportsbook(value) {
+  return Boolean(normalizeSportsbook(value));
+}
