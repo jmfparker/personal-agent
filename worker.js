@@ -233,7 +233,7 @@ async function runNbaResearch(env) {
 
     stage = "final analysis from cross-validated evidence";
     const synthesisPrompt = [
-      "You are Aster's senior NBA betting analyst. The following are research evidence and an independent fact-check. Treat every FAIL or missing verification as disqualifying. Current date: " + date + "; timestamp: " + stamp + ".",
+      "You are Aster's senior NBA betting analyst. The following are research evidence and an independent fact-check. Treat every FAIL or missing verification as disqualifying. Current date: " + date + "; timestamp: " + stamp + ". You are in synthesis-only mode: do not browse, search, invoke tools, request more information, or attempt any tool call. All evidence is already supplied below; return plain text only.",
       "=== DETERMINISTIC OFFICIAL NBA SCHEDULE (CONTROLLING AUTHORITY) ===\n" + scheduleAuthority,
       "=== ORIGINAL SLATE / TEAM DOSSIER ===\n" + passes[0],
       "=== ORIGINAL PLAYER DOSSIER ===\n" + passes[1],
@@ -252,7 +252,8 @@ async function runNbaResearch(env) {
       body: JSON.stringify({
         model: MODEL,
         messages: [{ role: "user", content: synthesisPrompt }],
-        reasoning_effort: "medium",
+        reasoning_effort: "low",
+        tool_choice: "none",
         max_completion_tokens: 5000,
         stream: false
       })
