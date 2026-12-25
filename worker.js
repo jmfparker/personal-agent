@@ -1,6 +1,7 @@
 import { groqRequest, cachedJson, readOperationalMetrics } from "./runtime.js";
 import { handleStudio } from "./app-builder.js";
 import { handleDevTools, handlePythonCallback } from "./devtools.js";
+import { parseCandidateJson, parseCandidateAuditJson, validateCandidateAgainstSchedule, findRosterPlayerId, normalizeTeam, extractRecentGameLog, calculateEmpiricalHitRate, marketCategoryMatches, normalizePlayerName } from "./nba-data.js";
 const MODEL = "openai/gpt-oss-20b";
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const DEFAULT_AGENT_SETTINGS = { autoWorkEnabled: true, maxRunsPerHour: 60, maxRunsPerDay: 60, dailyTokenBudget: 10000000, cooldownUntil: null };
@@ -247,16 +248,127 @@ async function runNbaResearch(env) {
         "SLATE / OFFICIAL GAME SCHEDULE: Find every NBA game on " + date + " and the next 24 hours. For each, verify both teams, venue, scheduled tip in ET and UTC, and whether the game has already started or finished at the research timestamp. Use NBA.com schedule/game pages as primary evidence. Also gather team records, pace, offensive/defensive ratings and recent form. Explicitly label games already underway; never describe them as upcoming." + "\n\n" + scheduleAuthority + "\nThe official CDN status/time is the controlling schedule truth. Research other NBA.com pages only as corroboration; if they conflict, report the conflict and exclude the game."
       ].join(" ")),
       searchPass("player", [
-        "PLAYER / ROSTER / PROJECTION CONTEXT: Build an explicit candidate slate, not a general overview. From the deterministic schedule below, identify 10-15 plausible player-prop candidates across ALL games still marked upcoming (aim for 1-2 candidates per upcoming game, spread coverage). For each candidate provide a numbered record with full name, current team, exact upcoming opponent/game, likely prop category, reason for selection, and official source confirming current team. Prioritize stable minutes/roles and meaningful recent samples. Independently verify each CURRENT NBA team using NBA.com player profile, official roster or recent official transaction. Cross-check the team is in that exact scheduled matchup. Gather current/recent game logs, sample sizes, minutes, role, usage and opponent matchup. Never invent names or stats. If fewer than 10 credible candidates exist, explain why and list every credible candidate. Mark unverified roster/team matches FAIL; reject stale-roster mismatches."
-      ].join(" ")),
+        "PLAYER / ROSTER / PROJECTION CONTEXT: Use ONLY the deterministic schedule JSON supplied below. Identify up to 10 plausible candidates from games whose status is upcoming and whose tipUtc is later than fetchedAt. For each candidate, verify the player's current team using the official team roster endpoint or NBA.com player profile. Return a concise research summary followed by exactly one machine-readable line beginning CANDIDATES_JSON: and a valid JSON object with a candidates array. Each candidate object MUST contain only fullName, team (three-letter NBA abbreviation), opponent (three-letter NBA abbreviation), gameDate (YYYY-MM-DD in America/New_York for the scheduled tip), propCategory (one of exactly: points, rebounds, assists, blocks, steals, threes, PRA, PR, PA, RA), and reason. Do not invent source URLs or statistics; Aster will fetch roster and game-log data directly from ESPN after this pass. Never include a player from a completed, live, unknown, or uncertain game. Never guess team, opponent, date, roster status, or stats. If the player, current team, matchup, or game date is uncertain, omit that candidate. Use no prose-generated roster facts as substitutes for the JSON fields. If no candidates pass, return CANDIDATES_JSON: {\"candidates\":[]}."
+      ].join(" ") + "\n\n" + scheduleAuthority),
 
     ]);
-    // Run the market audit after candidate discovery so it has concrete names to check.
+    // Enforce schedule and roster truth in code before any market lookup.
+    const proposedCandidates = parseCandidateJson(passes[1]).slice(0, 10);
+    const rosterCache = new Map();
+    const injuryCache = new Map();
+    const candidateValidation = [];
+    let espnTeamIndex = new Map();
+    if (proposedCandidates.length) {
+      try {
+        const teamsResponse = await fetch("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams", { headers: { "Accept": "application/json" }, signal: AbortSignal.timeout(7000) });
+        if (!teamsResponse.ok) throw new Error("ESPN teams index HTTP " + teamsResponse.status);
+        const teamsData = await teamsResponse.json();
+        const entries = (teamsData.sports || []).flatMap(sport => (sport.leagues || []).flatMap(league => league.teams || []));
+        espnTeamIndex = new Map(entries.map(entry => { const team = entry.team || entry; return [normalizeTeam(team.abbreviation), String(team.id || "")]; }).filter(([abbr, id]) => abbr && id));
+      } catch (error) {
+        candidateValidation.push({ accepted: false, reason: "ESPN team index unavailable: " + String(error?.message || error).slice(0, 140) });
+      }
+    }
+    for (const candidate of proposedCandidates) {
+      const scheduleCheck = validateCandidateAgainstSchedule(candidate, officialSchedule, now.getTime());
+      if (!scheduleCheck.ok) { candidateValidation.push({ player: candidate?.fullName || "Unknown", accepted: false, reason: scheduleCheck.reason }); continue; }
+      const team = scheduleCheck.team;
+      const teamId = espnTeamIndex.get(team);
+      if (!teamId) { candidateValidation.push({ player: candidate.fullName, accepted: false, reason: "team has no matching ID in ESPN team index" }); continue; }
+      if (!rosterCache.has(team)) {
+        rosterCache.set(team, (async () => {
+          const url = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/" + encodeURIComponent(teamId) + "/roster";
+          const response = await fetch(url, { headers: { "Accept": "application/json", "User-Agent": "Mozilla/5.0 (compatible; AsterRosterCheck/1.0)" }, signal: AbortSignal.timeout(7000) });
+          if (!response.ok) throw new Error("ESPN roster HTTP " + response.status);
+          const data = await response.json();
+          if (!Array.isArray(data?.athletes)) throw new Error("ESPN roster response missing athletes");
+          return { data: data.athletes, url };
+        })());
+      }
+      try {
+        const rosterResult = await rosterCache.get(team);
+        const athleteId = findRosterPlayerId(rosterResult.data, candidate.fullName);
+        if (!athleteId) { candidateValidation.push({ player: candidate.fullName, accepted: false, reason: "player not found with an ID on the current ESPN roster for " + team }); continue; }
+        const statsSourceUrl = "https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/athletes/" + encodeURIComponent(athleteId) + "/gamelog";
+        const statsResponse = await fetch(statsSourceUrl, { headers: { "Accept": "application/json", "User-Agent": "Mozilla/5.0 (compatible; AsterStatsCheck/1.0)" }, signal: AbortSignal.timeout(7000) });
+        if (!statsResponse.ok) throw new Error("ESPN player game-log HTTP " + statsResponse.status);
+        const statsData = await statsResponse.json();
+        const recentGames = extractRecentGameLog(statsData, 12);
+        if (recentGames.length < 10) throw new Error("ESPN game-log has fewer than 10 usable recent regular/postseason games");
+        if (!injuryCache.has(team)) {
+          injuryCache.set(team, (async () => {
+            const url = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/" + encodeURIComponent(teamId) + "/injuries";
+            const response = await fetch(url, { headers: { "Accept": "application/json" }, signal: AbortSignal.timeout(6000) });
+            if (!response.ok) return { url, available: false, reason: "HTTP " + response.status };
+            const data = await response.json();
+            return { url, available: true, data };
+          })());
+        }
+        const injuryEvidence = await injuryCache.get(team);
+        candidateValidation.push({ accepted: true, candidate: { fullName: String(candidate.fullName).trim(), team, opponent: scheduleCheck.opponent, gameDate: String(candidate.gameDate), propCategory: String(candidate.propCategory).trim(), reason: String(candidate.reason || "").slice(0, 400), rosterSourceUrl: rosterResult.url, rosterSourceUpdatedAt: stamp, statsSourceUrl, statsSourceUpdatedAt: stamp, recentStatsSummary: JSON.stringify(recentGames), injurySourceUrl: injuryEvidence.url, injuryFetchedAt: stamp, injuryReportAvailable: injuryEvidence.available, injuryReportData: injuryEvidence.available ? JSON.stringify(injuryEvidence.data).slice(0, 900) : injuryEvidence.reason, scheduledGame: { away: scheduleCheck.game.away, home: scheduleCheck.game.home, tipUtc: scheduleCheck.game.tipUtc } } });
+      } catch (error) { candidateValidation.push({ player: candidate.fullName, accepted: false, reason: "current roster or ESPN game-log verification failed: " + String(error?.message || error).slice(0, 140) }); }
+    }
+    const verifiedCandidates = candidateValidation.filter(item => item.accepted).map(item => item.candidate);
+    passes[1] = "CODE-VALIDATED PLAYER CANDIDATES (only these may be considered):\n" + JSON.stringify(verifiedCandidates) + "\nCANDIDATE VALIDATION AUDIT:\n" + JSON.stringify(candidateValidation.map(({candidate, ...item}) => item));
+
+    // Only candidates passing schedule, team-pair, date, future-tip and roster checks reach market research.
+    if (verifiedCandidates.length) {
+    // Run the market audit only against the code-validated candidate list.
     passes.push(await searchPass("availability", [
-      "INJURIES / LIVE MARKET / CANDIDATE-BY-CANDIDATE VERIFICATION: Audit EVERY named candidate in the player dossier below, not just one. If more than 15, audit the first 15 and explicitly list any not reached. For each candidate output a separate numbered row with player, current team, exact matchup/date, prop market, FanDuel line, American odds, source explicitly identifying FanDuel, source update timestamp, injury status/report timestamp, and PASS or FAIL. Never silently omit a candidate. Search FanDuel directly and reputable odds boards explicitly labeling FanDuel; do not substitute another sportsbook. A candidate is verified only when player, matchup, game date, market, line, American odds, explicit FanDuel label, current timestamp and injury status are all verified. State exact missing/mismatched fields for every FAIL. Do not count snippets as evidence. Exclude live, completed or uncertain games. Aim to audit at least 10 candidates when the dossier contains them. Include every audit row even if none pass. Totals and failure counts must exactly match the rows; never guess.\n\nDETERMINISTIC SCHEDULE:\n" + scheduleAuthority + "\n\nPLAYER CANDIDATE DOSSIER (audit every candidate):\n" + passes[1] + "\n\nSLATE RESEARCH:\n" + passes[0],
+      "INJURIES / LIVE MARKET / CANDIDATE-BY-CANDIDATE VERIFICATION: Audit EVERY named candidate in the player dossier below, not just one. If more than 10, audit the first 10 and explicitly list any not reached. For each candidate output a separate numbered row with player, current team, exact matchup/date, prop market, FanDuel line, American odds, source explicitly identifying FanDuel, source update timestamp, injury status/report timestamp, and PASS or FAIL. Never silently omit a candidate. Search FanDuel directly and reputable odds boards explicitly labeling FanDuel; do not substitute another sportsbook. A candidate is verified only when player, matchup, game date, market, line, American odds, explicit FanDuel label, current timestamp and injury status are all verified. Injury status must come from a current official NBA/team injury report or an authoritative current status feed; absence from a report is UNKNOWN, never ACTIVE. Include the injury report's publication/update timestamp. If the report cannot establish a player's status, mark injury_status_unverified and FAIL. State exact missing/mismatched fields for every FAIL. Do not count snippets as evidence. Finish with exactly one machine-readable line: CANDIDATE_AUDIT_JSON: one JSON object with a results array; each result must include fullName, result (PASS or FAIL), market, line, americanOdds, sourceName, fanduelSourceUrl, sourceUpdatedAt, injuryStatus, injuryReportSourceUrl (must match the supplied ESPN team-injury endpoint), injuryReportUpdatedAt, and failureReasons.. Include exactly one result row per supplied candidate; never invent or omit rows. Exclude live, completed or uncertain games. Aim to audit at least 10 candidates when the dossier contains them. Include every audit row even if none pass. Totals and failure counts must exactly match the rows; never guess.\n\nDETERMINISTIC SCHEDULE:\n" + scheduleAuthority + "\n\nPLAYER CANDIDATE DOSSIER (audit every candidate):\n" + passes[1] + "\n\nSLATE RESEARCH:\n" + passes[0],
       "FANDUEL_CANDIDATES_CHECKED equals individually audited candidate rows. FANDUEL_MARKETS_VERIFIED equals rows marked PASS. FANDUEL_MARKETS_UNVERIFIED equals rows marked FAIL. Each candidate counts once. FANDUEL_FAILURE_COUNTS categories: direct_access_blocked, no_explicit_fanduel_source, missing_line, missing_odds, missing_timestamp, stale_or_mismatched, injury_status_unverified. A failed candidate may contribute to multiple reason counts. If search cannot verify a field, mark FAIL and explain exactly which field/source failed."
     ].join(" "), 4200));
+    } else {
+      passes.push("FANDUEL_CANDIDATES_CHECKED: 0\nFANDUEL_MARKETS_VERIFIED: 0\nFANDUEL_MARKETS_UNVERIFIED: 0\nNo candidates passed deterministic schedule, roster, and source-evidence validation. No market lookup was attempted.\nCandidate validation audit: " + JSON.stringify(candidateValidation.map(({candidate, ...item}) => item)));
+    }
 
+    if (verifiedCandidates.length) {
+      const rawAvailability = String(passes[2] || "");
+      const proposedAudit = parseCandidateAuditJson(rawAvailability);
+      const nowMs = now.getTime();
+      const freshTimestamp = value => { const ms = Date.parse(value || ""); return Number.isFinite(ms) && ms <= nowMs + 5 * 60 * 1000 && nowMs - ms <= 24 * 60 * 60 * 1000; };
+      const normalizedAudit = verifiedCandidates.map(candidate => {
+        const matches = proposedAudit.filter(row => normalizePlayerName(row.fullName) === normalizePlayerName(candidate.fullName));
+        const row = matches.length === 1 ? matches[0] : null;
+        const reasons = [...(Array.isArray(row?.failureReasons) ? row.failureReasons.map(String) : [])];
+        if (matches.length !== 1) reasons.push(matches.length ? "duplicate audit rows" : "candidate audit row missing");
+        if (String(row?.result || "").toUpperCase() !== "PASS") reasons.push("model audit did not mark PASS");
+        if (!row?.market || !marketCategoryMatches(candidate.propCategory, row.market)) reasons.push("prop market missing or does not match candidate category");
+        if (!/^\d+(?:\.\d+)?$/.test(String(row?.line || ""))) reasons.push("FanDuel line missing or invalid");
+        if (!/^[+-]\d{2,5}$/.test(String(row?.americanOdds || "")) || Number(row?.americanOdds) === 0) reasons.push("American odds missing or invalid");
+        if (!/fanduel/i.test(String(row?.sourceName || ""))) reasons.push("source does not explicitly identify FanDuel");
+        try { const url = new URL(String(row?.fanduelSourceUrl || "")); if (url.protocol !== "https:") reasons.push("FanDuel source URL is not HTTPS"); } catch { reasons.push("FanDuel source URL missing or invalid"); }
+        if (!freshTimestamp(row?.sourceUpdatedAt)) reasons.push("FanDuel market timestamp missing, stale, or invalid");
+        if (!row?.injuryStatus || /unknown|not listed|unavailable|unverified/i.test(String(row.injuryStatus))) reasons.push("injury status not explicitly verified");
+        if (!candidate.injuryReportAvailable || String(row?.injuryReportSourceUrl || "") !== String(candidate.injurySourceUrl || "")) reasons.push("injury report source does not match the fetched ESPN team report");
+        const injuryEvidenceText = normalizePlayerName(candidate.injuryReportData || "");
+        if (!injuryEvidenceText.includes(normalizePlayerName(candidate.fullName)) || !String(candidate.injuryReportData || "").toLowerCase().includes(String(row?.injuryStatus || "").toLowerCase())) reasons.push("injury status is not present in the fetched ESPN report data");
+        if (!freshTimestamp(row?.injuryReportUpdatedAt)) reasons.push("injury report timestamp missing, stale, or invalid");
+        const uniqueReasons = [...new Set(reasons)];
+        return { fullName: candidate.fullName, result: uniqueReasons.length ? "FAIL" : "PASS", market: row?.market || null, line: row?.line || null, americanOdds: row?.americanOdds || null, sourceName: row?.sourceName || null, fanduelSourceUrl: row?.fanduelSourceUrl || null, sourceUpdatedAt: row?.sourceUpdatedAt || null, injuryStatus: row?.injuryStatus || "UNKNOWN", injuryReportUpdatedAt: row?.injuryReportUpdatedAt || null, failureReasons: uniqueReasons };
+      });
+      const verifiedCount = normalizedAudit.filter(row => row.result === "PASS").length;
+      const failureCount = key => normalizedAudit.filter(row => row.failureReasons.some(reason => {
+        const value = reason.toLowerCase();
+        return key === "direct_access_blocked" ? /access blocked|http 403|http 429/.test(value) :
+          key === "no_explicit_fanduel_source" ? /source does not explicitly identify|source url/.test(value) :
+          key === "missing_line" ? /line missing/.test(value) :
+          key === "missing_odds" ? /odds missing/.test(value) :
+          key === "missing_timestamp" ? /timestamp missing|stale|invalid/.test(value) :
+          key === "stale_or_mismatched" ? /mismatch|duplicate|missing/.test(value) :
+          key === "injury_status_unverified" ? /injury/.test(value) : false;
+      })).length;
+      passes[2] = "CANDIDATE_AUDIT_JSON: " + JSON.stringify({ results: normalizedAudit }) +
+        "\nFANDUEL_CANDIDATES_CHECKED: " + verifiedCandidates.length +
+        "\nFANDUEL_MARKETS_VERIFIED: " + verifiedCount +
+        "\nFANDUEL_MARKETS_UNVERIFIED: " + (verifiedCandidates.length - verifiedCount) +
+        "\nFANDUEL_FAILURE_COUNTS: direct_access_blocked=" + failureCount("direct_access_blocked") +
+        "; no_explicit_fanduel_source=" + failureCount("no_explicit_fanduel_source") +
+        "; missing_line=" + failureCount("missing_line") + "; missing_odds=" + failureCount("missing_odds") +
+        "; missing_timestamp=" + failureCount("missing_timestamp") + "; stale_or_mismatched=" + failureCount("stale_or_mismatched") +
+        "; injury_status_unverified=" + failureCount("injury_status_unverified") +
+        "\nAudit source: live availability research, normalized and re-validated by Aster code.";
+    }
 
     stage = "final analysis from cross-validated evidence";
     const synthesisPrompt = [
@@ -354,6 +466,11 @@ async function runNbaResearch(env) {
         : "";
       const exactLine = (heading.match(/\b(?:over|under)\s+(\d+(?:\.\d+)?)/i) || [])[1] || "";
       const exactOdds = oddsMatch ? oddsMatch[0].replace(/\s/g, "") : "";
+      const side = (heading.match(/\b(over|under)\b/i) || [])[1] || "";
+      const candidateRecord = verifiedCandidates.find(item => normalizePlayerName(item.fullName) === normalizePlayerName(playerName));
+      const candidateGames = (() => { try { return JSON.parse(candidateRecord?.recentStatsSummary || "[]"); } catch { return []; } })();
+      const categoryMatches = Boolean(candidateRecord) && marketCategoryMatches(candidateRecord.propCategory, heading);
+      const empirical = categoryMatches ? calculateEmpiricalHitRate(candidateGames, candidateRecord.propCategory, Number(exactLine), side, 10) : { ok: false, reason: "candidate prop category does not match audited market" };
       const availabilityConfirmsMarket = Boolean(playerEvidence) &&
         playerEvidence.includes(exactLine) &&
         playerEvidence.includes(exactOdds) &&
@@ -368,11 +485,13 @@ async function runNbaResearch(env) {
       const percentages = [...valueLine.matchAll(/(\d{1,3}(?:\.\d+)?)\s*%/g)].map(match => Number(match[1]));
       const explicitlyUnclear = /unclear|not reliably estimated|negative|speculative|no edge|below break-even|below implied/i.test(valueLine);
       const quantifiedPositiveEdge = percentages.length >= 2 && percentages[0] >= percentages[1] + 1;
-      if (!valueLine || explicitlyUnclear || !quantifiedPositiveEdge) {
+      const empiricalSupportsEdge = empirical.ok && empirical.rate * 100 >= percentages[1] + 1;
+      if (!valueLine || explicitlyUnclear || !quantifiedPositiveEdge || !empiricalSupportsEdge) {
         rejectedReasons.value++;
         continue;
       }
-      accepted.push(section);
+      const sampleLine = "Value: Model estimate " + percentages[0].toFixed(1) + "% vs break-even " + percentages[1].toFixed(1) + "%. Recent ESPN game-log hit rate: " + (empirical.rate * 100).toFixed(1) + "% (" + empirical.hits + "/" + empirical.sampleSize + " games). Historical frequency is supporting evidence, not a guaranteed win probability.";
+      accepted.push(section.replace(/^Value:.*$/im, sampleLine));
     }
 
     // Avoid stale/model-generated schedule claims. Every count, date and status
