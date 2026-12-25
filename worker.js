@@ -15,14 +15,26 @@ async function searchPublicWeb(query) {
       .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
     const strip = value => decode(value.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim());
     const results = [];
-    const linkPattern = /<a[^>]*class=["'][^"']*result-link[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    const anchorPattern = /<a\\b([^>]*)>([\\s\\S]*?)<\\/a>/gi;
     let match;
-    while ((match = linkPattern.exec(html)) && results.length < 6) {
-      const href = decode(match[1]);
+    while ((match = anchorPattern.exec(html)) && results.length < 8) {
+      const attrs = match[1];
+      const classMatch = attrs.match(/class=["']([^"']*)["']/i);
+      const hrefMatch = attrs.match(/href=["']([^"']+)["']/i);
+      if (!classMatch || !/result-link|result__a/i.test(classMatch[1]) || !hrefMatch) continue;
+      let href = decode(hrefMatch[1]).replace(/&amp;/g, "&");
+      try {
+        const parsed = new URL(href, endpoint);
+        if (/duckduckgo\\.com$/i.test(parsed.hostname) && parsed.pathname.includes("/l/")) {
+          href = parsed.searchParams.get("uddg") || "";
+        } else {
+          href = parsed.href;
+        }
+      } catch { continue; }
       const title = strip(match[2]);
-      if (!/^https?:\/\//i.test(href) || !title) continue;
-      const tail = html.slice(linkPattern.lastIndex, linkPattern.lastIndex + 1800);
-      const snippetMatch = tail.match(/class=["'][^"']*result-snippet[^"']*["'][^>]*>([\s\S]*?)<\/td>/i);
+      if (!/^https?:\\/\\//i.test(href) || !title) continue;
+      const tail = html.slice(anchorPattern.lastIndex, anchorPattern.lastIndex + 2200);
+      const snippetMatch = tail.match(/class=["'][^"']*(?:result-snippet|result__snippet)[^"']*["'][^>]*>([\\s\\S]*?)<\\/[^>]+>/i);
       results.push({ title, url: href, snippet: snippetMatch ? strip(snippetMatch[1]) : "" });
     }
     return results.length ? results : [{ note: "No usable web results were returned. Try a narrower query." }];
