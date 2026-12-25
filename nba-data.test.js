@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { easternDate, normalizeTeam, parseCandidateJson, findRosterPlayerId, rosterContainsPlayer, validateCandidateAgainstSchedule } from "./nba-data.js";
+import { easternDate, extractRecentGameLog, normalizeTeam, parseCandidateJson, findRosterPlayerId, rosterContainsPlayer, validateCandidateAgainstSchedule } from "./nba-data.js";
 
 const now = Date.parse("2026-12-25T22:00:00Z");
 const schedule = [
@@ -52,4 +52,22 @@ test("roster verification requires exact normalized player-name match", () => {
 
 test("Eastern date is calculated from the scheduled UTC tip", () => {
   assert.equal(easternDate("2026-12-26T01:00:00Z"), "2026-12-25");
+});
+
+test("extracts dated per-game stats from ESPN seasonTypes and event metadata", () => {
+  const rows = extractRecentGameLog({
+    labels: ["MIN", "REB", "AST", "PTS"],
+    events: {
+      "g1": { gameDate: "2026-12-20T00:00Z", opponent: { abbreviation: "BOS" }, gameResult: "W" },
+      "g2": { gameDate: "2026-12-18T00:00Z", opponent: { abbreviation: "NYK" }, gameResult: "L" }
+    },
+    seasonTypes: [{ displayName: "2026-27 Regular Season", categories: [{ events: [
+      { eventId: "g2", stats: ["30", "4", "5", "21"] },
+      { eventId: "g1", stats: ["35", "8", "6", "28"] }
+    ] }] }]
+  }, 10);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].eventId, "g1");
+  assert.equal(rows[0].stats.PTS, "28");
+  assert.equal(rows[1].opponent, "NYK");
 });
