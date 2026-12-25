@@ -1,7 +1,7 @@
 import { groqRequest, cachedJson, readOperationalMetrics } from "./runtime.js";
 const MODEL = "openai/gpt-oss-20b";
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
-const DEFAULT_AGENT_SETTINGS = { autoWorkEnabled: true, maxRunsPerHour: 8, maxRunsPerDay: 60, dailyTokenBudget: 40000, cooldownUntil: null };
+const DEFAULT_AGENT_SETTINGS = { autoWorkEnabled: true, maxRunsPerHour: 60, maxRunsPerDay: 60, dailyTokenBudget: 40000, cooldownUntil: null };
 async function readAgentSettings(env) {
   const saved = await env.ASTER_MEMORY.get("ops:settings", "json") || {};
   return { ...DEFAULT_AGENT_SETTINGS, ...saved };
@@ -327,6 +327,7 @@ function renderTasks(){
   const autoBox=document.createElement("input");autoBox.type="checkbox";autoBox.checked=!!task.autoRun;autoBox.disabled=!!task.done||!Array.isArray(task.steps)||!task.steps.some(step=>!step.done);autoBox.addEventListener("change",()=>updateTask(task.id,{autoRun:autoBox.checked}));
   const autoText=document.createElement("span");autoText.textContent="Auto-work every minute · Aster works on one opted-in task per minute";
   autoLine.append(autoBox,autoText);card.appendChild(autoLine);
+  if(task.status==="blocked"||task.nextAction){const note=document.createElement("div");note.className="task-output";note.textContent=task.status==="blocked"?"Blocked: "+(task.blockedReason||"Needs your input or approval."):"Next: "+task.nextAction;card.appendChild(note);}
   if(task.lastRun){const output=document.createElement("div");output.className="task-output";const heading=document.createElement("strong");heading.textContent="Aster's latest work · "+new Date(task.lastRunAt||Date.now()).toLocaleString();output.appendChild(heading);output.appendChild(document.createTextNode("\n"+task.lastRun));card.appendChild(output);}
   if(Array.isArray(task.steps)&&task.steps.length){
    const steps=document.createElement("div");steps.className="task-steps";
@@ -497,8 +498,9 @@ export default {
         dayRuns >= agentSettings.maxRunsPerDay ? "daily_run_limit" :
         (dailyUsage.totalTokens || 0) >= agentSettings.dailyTokenBudget ? "daily_token_budget" : null;
       if (pauseReason) {
+        const priorAutoStatus = await env.ASTER_MEMORY.get("tasks:auto-run-status", "json");
         await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "paused", reason: pauseReason, message: "Automatic work is paused by a safety control: " + pauseReason + ".", createdAt: new Date().toISOString() }));
-        await appendActivity(env, { type: "safety", summary: "Auto-work skipped: " + pauseReason + "." });
+        if (priorAutoStatus?.reason !== pauseReason) await appendActivity(env, { type: "safety", summary: "Auto-work paused: " + pauseReason + "." });
       } else {
       // Process one explicitly opted-in task per scheduled run to control cost and execution time.
       try {
@@ -642,7 +644,7 @@ export default {
         const current = await readAgentSettings(env);
         const next = { ...current };
         if (typeof body.autoWorkEnabled === "boolean") next.autoWorkEnabled = body.autoWorkEnabled;
-        for (const [key,min,max] of [["maxRunsPerHour",1,12],["maxRunsPerDay",1,100],["dailyTokenBudget",5000,80000]]) {
+        for (const [key,min,max] of [["maxRunsPerHour",1,60],["maxRunsPerDay",1,100],["dailyTokenBudget",5000,80000]]) {
           if (body[key] !== undefined) {
             if (!Number.isInteger(body[key]) || body[key] < min || body[key] > max) return Response.json({ error: key + " is outside the allowed range." }, { status: 400 });
             next[key] = body[key];
