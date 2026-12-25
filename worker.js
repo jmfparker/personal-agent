@@ -254,7 +254,6 @@ export default {
               model: MODEL,
               messages: modelMessages,
               tools,
-              ...(requiresSearch ? { citation_options: "enabled" } : {}),
               tool_choice: requiresSearch ? "required" : "auto",
               temperature: requiresSearch ? 1 : [0.2, 0.1, 0][attempt],
               ...(requiresSearch ? { reasoning_effort: "low", max_completion_tokens: 1400 } : { max_tokens: 900 })
