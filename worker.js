@@ -3,7 +3,7 @@ const MODEL = "openai/gpt-oss-20b";
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 
 const VAPID_PUBLIC_KEY = "BAhEpAaX7GHw8LVp8CzX2j_6gx_31PfuA2BnQQBz0NEnedpr3jDacwQ8uSIj60A4YaoWrTv2iSnQk3PF4nTzRpI";
-const b64u = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/,"");
+const b64u = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"");
 const unb64u = value => Uint8Array.from(atob(value.replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-value.length%4)%4)),c=>c.charCodeAt(0));
 const utf8 = value => new TextEncoder().encode(value);
 async function hmac(key,data){const k=await crypto.subtle.importKey("raw",key,{name:"HMAC",hash:"SHA-256"},false,["sign"]);return new Uint8Array(await crypto.subtle.sign("HMAC",k,data));}
@@ -28,12 +28,12 @@ async function sendWebPush(subscription, payload, env){
  const serverPublic=new Uint8Array(await crypto.subtle.exportKey("raw",ephemeral.publicKey));
  const shared=new Uint8Array(await crypto.subtle.deriveBits({name:"ECDH",public:uaKey},ephemeral.privateKey,256));
  const authPrk=await hmac(authSecret,shared);
- const keyInfo=utf8("WebPush: info\\0");
+ const keyInfo=utf8("WebPush: info" + String.fromCharCode(0));
  const ikm=await hkdfExpand(authPrk,new Uint8Array([...keyInfo,...uaPublic,...serverPublic]),32);
  const salt=crypto.getRandomValues(new Uint8Array(16));
  const prk=await hmac(salt,ikm);
- const cek=await hkdfExpand(prk,utf8("Content-Encoding: aes128gcm\\0"),16);
- const nonce=await hkdfExpand(prk,utf8("Content-Encoding: nonce\\0"),12);
+ const cek=await hkdfExpand(prk,utf8("Content-Encoding: aes128gcm" + String.fromCharCode(0)),16);
+ const nonce=await hkdfExpand(prk,utf8("Content-Encoding: nonce" + String.fromCharCode(0)),12);
  const plain=new Uint8Array([...utf8(JSON.stringify(payload)),2]);
  const aes=await crypto.subtle.importKey("raw",cek,{name:"AES-GCM"},false,["encrypt"]);
  const encrypted=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce},aes,plain));
