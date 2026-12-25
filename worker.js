@@ -515,7 +515,7 @@ $("briefing").addEventListener("click",async()=>{
     const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not complete NBA research.");
     const raw="NBA FanDuel research · "+new Date(d.briefing.createdAt).toLocaleString()+"\\n\\n"+d.briefing.content;
     el.textContent="";const re=/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g;let last=0,match;
-    while((match=re.exec(raw))){el.appendChild(document.createTextNode(raw.slice(last,match.index)));const a=document.createElement("a");a.textContent=match[1];a.href=match[2];a.target="_blank";a.rel="noopener noreferrer";a.style.color="#a9c7ff";a.style.textDecoration="underline";el.appendChild(a);last=re.lastIndex;}
+    while((match=re.exec(raw))){el.appendChild(document.createTextNode(raw.slice(last,match.index)));try{const parsedUrl=new URL(match[2]);if(parsedUrl.protocol==="https:"||parsedUrl.protocol==="http:"){const a=document.createElement("a");a.textContent=match[1];a.href=parsedUrl.href;a.target="_blank";a.rel="noopener noreferrer";a.style.color="#a9c7ff";a.style.textDecoration="underline";el.appendChild(a);}else{el.appendChild(document.createTextNode(match[0]));}}catch{el.appendChild(document.createTextNode(match[0]));}last=re.lastIndex;}
     el.appendChild(document.createTextNode(raw.slice(last)));$("status").textContent="NBA research complete";
   }catch(e){el.textContent="NBA research failed: "+e.message;$("status").textContent="Research failed";}
   finally{$("briefing").disabled=false;}
