@@ -238,7 +238,7 @@ async function runNbaResearch(env) {
       const message = data?.choices?.[0]?.message || {};
       const content = String(message.content || "").trim();
       if (!content || content === "LIVE_SEARCH_UNAVAILABLE") throw new Error(label + " research unavailable: browser_search did not return live evidence.");
-      return content.slice(0, 12500);
+      return content.slice(0, 22000);
     };
 
     stage = "collect independent research";
@@ -465,7 +465,7 @@ async function runNbaResearch(env) {
               ? " Failure-reason counters were not supplied by the availability pass; diagnostic detail is unavailable."
               : " No specific failure reason was counted. Review the availability dossier for its per-candidate notes.");
       })() +
-      "\n\nResearch timestamp: " + stamp + ". Lines and injury statuses can change; re-check before acting.";
+      "\n\nCANDIDATE-BY-CANDIDATE AVAILABILITY AUDIT:\n" + String(passes[2] || "No candidate audit was returned.").slice(0, 10000) + "\n\nResearch timestamp: " + stamp + ". Lines and injury statuses can change; re-check before acting.";
 
     // Deterministically correct every displayed FanDuel implied probability from its American odds.
     // This prevents the model from confusing -188 (65.3%) with 35%, etc.
