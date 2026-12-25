@@ -125,7 +125,7 @@ const PAGE = String.raw`<!doctype html>
 <style>
 :root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#0b1118;color:#edf2f7;--muted:#91a0b2;--line:#263544;--panel:#121d28;--accent:#8ed8c5;--accent2:#a8c7fa}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:radial-gradient(ellipse at 50% -20%,#203b43 0%,#111d27 42%,#0b1118 78%);background-attachment:fixed}
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;background-color:#0b1118;background-image:linear-gradient(rgba(7,14,20,.83),rgba(7,14,20,.91)),url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201600%201000%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22sky%22%20x2%3D%220%22%20y2%3D%221%22%3E%3Cstop%20stop-color%3D%22%23173b49%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23d49a69%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22sand%22%20x2%3D%220%22%20y2%3D%221%22%3E%3Cstop%20stop-color%3D%22%23d5a46e%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23805e4e%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%221600%22%20height%3D%221000%22%20fill%3D%22url(%23sky)%22%2F%3E%3Ccircle%20cx%3D%221210%22%20cy%3D%22235%22%20r%3D%22120%22%20fill%3D%22%23f2c58b%22%20opacity%3D%22.8%22%2F%3E%3Cpath%20d%3D%22M0%20620%20Q400%20540%20800%20630%20T1600%20600%20V1000%20H0Z%22%20fill%3D%22%233b7777%22%20opacity%3D%22.85%22%2F%3E%3Cpath%20d%3D%22M0%20720%20Q450%20650%20900%20740%20T1600%20690%20V1000%20H0Z%22%20fill%3D%22url(%23sand)%22%2F%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%23182d2c%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M270%20810%20Q290%20540%20330%20300%22%20stroke-width%3D%2227%22%2F%3E%3Cpath%20d%3D%22M330%20310%20Q170%20185%2090%20245%20Q205%20260%20330%20330%20Q225%20110%20270%2070%20Q340%20190%20350%20310%20Q380%20120%20505%2095%20Q470%20220%20350%20330%20Q510%20225%20600%20290%20Q480%20350%20350%20355%22%20stroke-width%3D%2224%22%2F%3E%3Cpath%20d%3D%22M1260%20710%20L1260%20440%20L1430%20440%20L1430%20510%22%20stroke-width%3D%2218%22%2F%3E%3Cpath%20d%3D%22M1390%20510%20L1470%20510%20L1470%20575%20L1390%20575Z%22%20stroke-width%3D%2212%22%2F%3E%3Cpath%20d%3D%22M1395%20575%20Q1430%20650%201465%20575%22%20stroke-width%3D%227%22%2F%3E%3Cpath%20d%3D%22M1260%20440%20L1260%20405%20L1320%20405%22%20stroke-width%3D%2218%22%2F%3E%3C%2Fg%3E%3Cpath%20d%3D%22M0%20840%20Q500%20780%201000%20850%20T1600%20820%22%20fill%3D%22none%22%20stroke%3D%22%23f2c58b%22%20stroke-width%3D%227%22%20opacity%3D%22.35%22%2F%3E%3C%2Fsvg%3E");background-size:cover;background-position:center;background-attachment:fixed}
 header{position:sticky;top:0;z-index:5;padding:13px max(16px,calc((100vw - 920px)/2));border-bottom:1px solid #263744;background:#0c151deF;backdrop-filter:blur(18px);display:flex;align-items:center;justify-content:space-between;gap:14px}
 .brandwrap{display:flex;align-items:center;gap:11px;min-width:150px}
 .brandmark{width:38px;height:38px;display:grid;place-items:center;border-radius:13px;background:linear-gradient(145deg,#a8e4d4,#5f9f9c);color:#10252a;font-size:20px;font-weight:800;box-shadow:0 5px 20px #5f9f9c30}
@@ -181,8 +181,8 @@ a{color:#a8d9d0!important}
 .task-steps{display:flex;flex-direction:column;gap:9px;padding:10px 12px;border-left:2px solid #3c5962;background:#101e27;border-radius:8px}
 .task-step{display:flex;gap:9px;align-items:flex-start;font-size:13px;color:#cbdce0;line-height:1.45}
 #tasksTitle:after{content:"  🌴";font-size:18px}
-body:after{content:"🌴";position:fixed;right:14px;bottom:8px;z-index:0;pointer-events:none;font-size:clamp(58px,9vw,104px);opacity:.10;filter:saturate(.8);transform:rotate(-7deg)}
-@media(max-width:650px){body:after{right:-5px;bottom:48px;font-size:66px;opacity:.08}.task-card{padding:12px}.task-actions{padding-left:27px}.task-actions button{padding:8px 10px}}
+
+@media(max-width:650px){.task-card{padding:12px}.task-actions{padding-left:27px}.task-actions button{padding:8px 10px}}
 
 @media(max-width:650px){
  header{padding:10px 12px;display:block}
@@ -206,7 +206,7 @@ body:after{content:"🌴";position:fixed;right:14px;bottom:8px;z-index:0;pointer
 <main><div id="messages"><div id="intro">I'm Aster.<br>Ready when you are. What would you like to work on?</div></div>
 <form id="form"><textarea id="input" rows="1" placeholder="Message Aster..." aria-label="Message Aster"></textarea><button id="send" type="submit">Send</button></form>
 <footer>Your conversation is saved privately so it follows you between sessions.</footer></main>
-<div id="memoryPanel" role="dialog" aria-modal="true" aria-labelledby="memoryTitle">
+<div id="memoryPanel" style="display:none" role="dialog" aria-modal="true" aria-labelledby="memoryTitle">
 <div class="memorybox">
 <h2 id="memoryTitle">Aster's long-term memory</h2>
 <p>Edit the text below to correct or remove individual details. Changes affect future conversations, not the saved chat transcript.</p>
@@ -307,7 +307,7 @@ function renderTasks(){
   actions.append(plan,work,del);card.appendChild(actions);
   const autoLine=document.createElement("label");autoLine.className="task-auto";
   const autoBox=document.createElement("input");autoBox.type="checkbox";autoBox.checked=!!task.autoRun;autoBox.disabled=!!task.done||!Array.isArray(task.steps)||!task.steps.some(step=>!step.done);autoBox.addEventListener("change",()=>updateTask(task.id,{autoRun:autoBox.checked}));
-  const autoText=document.createElement("span");autoText.textContent="Auto-work every 6 hours · Aster checks this task during scheduled runs";
+  const autoText=document.createElement("span");autoText.textContent="Auto-work every minute · Aster works on one opted-in task per minute";
   autoLine.append(autoBox,autoText);card.appendChild(autoLine);
   if(task.lastRun){const output=document.createElement("div");output.className="task-output";const heading=document.createElement("strong");heading.textContent="Aster's latest work · "+new Date(task.lastRunAt||Date.now()).toLocaleString();output.appendChild(heading);output.appendChild(document.createTextNode("\n"+task.lastRun));card.appendChild(output);}
   if(Array.isArray(task.steps)&&task.steps.length){
@@ -412,19 +412,17 @@ export default {
       if (!env.ASTER_MEMORY) return;
       const scheduledAt = new Date(controller.scheduledTime);
       await env.ASTER_MEMORY.put("ops:heartbeat", JSON.stringify({ at: scheduledAt.toISOString(), event: "heartbeat" }), { expirationTtl: 259200 });
-      // A lightweight KV-only heartbeat checks the queue every minute.
-      // AI work is restricted to four six-hour UTC windows to conserve Groq quota.
+      // The Worker cron runs every minute. Execute one opted-in task on each tick.
       const tasks = await env.ASTER_MEMORY.get("tasks:main", "json") || [];
       const pendingAutoTasks = tasks.filter(task => task.autoRun === true && !task.done && Array.isArray(task.steps) && task.steps.some(step => !step.done));
       console.log(JSON.stringify({ event: "aster_heartbeat", scheduledAt: scheduledAt.toISOString(), pendingAutoTasks: pendingAutoTasks.length }));
-      const isHeavyRun = scheduledAt.getUTCMinutes() === 0 && [3, 9, 15, 21].includes(scheduledAt.getUTCHours());
-      if (!isHeavyRun || !env.GROQ_API_KEY) return;
-      const runKey = "ops:heavy-run:" + scheduledAt.toISOString().slice(0, 13);
+      if (!env.GROQ_API_KEY) return;
+      const runKey = "ops:auto-work:" + scheduledAt.toISOString().slice(0, 16);
       if (await env.ASTER_MEMORY.get(runKey)) return;
       await env.ASTER_MEMORY.put(runKey, scheduledAt.toISOString(), { expirationTtl: 7200 });
       await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ status: "running", startedAt: scheduledAt.toISOString() }), { expirationTtl: 259200 });
-      // Generate one NBA betting pick once per day; task checks run every six hours.
-      if (scheduledAt.getUTCHours() === 15) {
+      // Generate the NBA pick once daily; opted-in task work runs every minute.
+      if (scheduledAt.getUTCHours() === 15 && scheduledAt.getUTCMinutes() === 0) {
         const messages = [
           { role: "system", content: "You are Aster, an independent NBA betting research analyst. Each day, identify the single strongest-supported straight bet for an NBA game scheduled that day, specifically a market and price currently offered by FanDuel. Use live web search to check the current NBA schedule, injuries and lineup news, recent team/player performance, matchup factors, and FanDuel odds. Do not assume a market or price exists: only name a FanDuel bet when you can verify the exact matchup, market, line, odds, and that FanDuel is the sportsbook offering it from a current direct FanDuel page or reliable current odds source clearly identifying FanDuel. Include the game start time and date, bet type and exact line, FanDuel American odds, implied probability, concise evidence-based reasoning, key risks, and direct clickable source links. Prefer a single straight bet, not a parlay. Do not claim certainty, guaranteed outcomes, or fabricated positive expected value. If you cannot verify current FanDuel odds, there are no NBA games that day, or no wager is sufficiently supported, explicitly say NO BET and explain why rather than forcing a pick. Do not recommend a stake size or encourage chasing losses. Keep the report concise and clearly distinguish verified facts from analysis." },
           { role: "user", content: "Research today's NBA slate and find the single strongest-supported FanDuel bet, if any. Today's date: " + new Date().toISOString().slice(0,10) }
