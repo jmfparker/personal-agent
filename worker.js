@@ -154,7 +154,7 @@ footer{font-size:11px;color:#777e89;text-align:center;padding:0 8px 8px}
 </style>
 </head>
 <body>
-<header><div><div class="brand">Aster</div><div class="status" id="status">Your independent AI assistant</div></div><div style="display:flex;gap:8px"><button id="memory" type="button">Memory</button><button id="clear" type="button">Clear chat</button></div></header>
+<header><div><div class="brand">Aster</div><div class="status" id="status">Your independent AI assistant</div></div><div style="display:flex;gap:8px"><button id="briefing" type="button">Daily briefing</button><button id="memory" type="button">Memory</button><button id="clear" type="button">Clear chat</button></div></header>
 <main><div id="messages"><div id="intro">I'm Aster.<br>What would you like to work on?</div></div>
 <form id="form"><textarea id="input" rows="1" placeholder="Message Aster..." aria-label="Message Aster"></textarea><button id="send" type="submit">Send</button></form>
 <footer>Your conversation is saved privately so it follows you between sessions.</footer></main>
@@ -191,6 +191,20 @@ if(token){$("login").style.display="none";loadHistory();}
 $("loginform").addEventListener("submit",e=>{e.preventDefault();unlock($("password").value);$("password").value="";});
 async function openMemory(){try{$("memoryStatus").textContent="Loading memory...";const r=await fetch("/memory",{headers:{"Authorization":"Bearer "+token}});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load memory.");$("memoryText").value=d.memory||"";$("memoryStatus").textContent=d.memory?"Loaded. Edit any detail you want to change or remove.":"No long-term memory saved yet.";$("memoryPanel").style.display="flex";$("memoryText").focus();}catch(e){$("status").textContent=e.message;}}
 async function saveMemory(){try{$("saveMemory").disabled=true;$("memoryStatus").textContent="Saving...";const r=await fetch("/memory",{method:"PUT",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({memory:$("memoryText").value})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not save memory.");$("memoryText").value=d.memory||"";$("memoryStatus").textContent="Saved successfully.";$("status").textContent="Long-term memory updated";}catch(e){$("memoryStatus").textContent=e.message;}finally{$("saveMemory").disabled=false;}}
+$("briefing").addEventListener("click",async()=>{
+  $("status").textContent="Loading daily briefing...";
+  try{
+    const r=await fetch("/briefing",{headers:{"Authorization":"Bearer "+token}});
+    const d=await r.json();
+    if(!r.ok)throw new Error(d.error||"Could not load briefing.");
+    if(!d.briefing){const el=document.createElement("div");el.className="msg assistant";el.textContent="No daily briefing yet. Aster's first scheduled run will appear here after the next daily trigger.";$("messages").appendChild(el);}
+    else{
+      const el=document.createElement("div");el.className="msg assistant";
+      const heading=document.createElement("strong");heading.textContent="Daily AI briefing · "+new Date(d.briefing.createdAt).toLocaleString();el.appendChild(heading);el.appendChild(document.createTextNode("\\n\\n"+d.briefing.content));$("messages").appendChild(el);
+    }
+    $("status").textContent="Ready";
+  }catch(e){$("status").textContent=e.message;}
+});
 $("memory").addEventListener("click",openMemory);
 $("saveMemory").addEventListener("click",saveMemory);
 $("cancelMemory").addEventListener("click",()=>$("memoryPanel").style.display="none");
@@ -216,6 +230,34 @@ draw();
 </body></html>`;
 
 export default {
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil((async () => {
+      if (!env.GROQ_API_KEY || !env.ASTER_MEMORY) return;
+      const messages = [
+        { role: "system", content: "You are Aster, an independent research assistant. Prepare a concise daily briefing of the three most significant AI developments reported in the last 24 hours. Use web search. Prioritize primary sources and reputable original reporting. For each item provide a headline, 2-3 sentence factual summary, publication date, and a direct clickable Markdown link to the original article or announcement. Never invent facts, dates, or URLs. If there are fewer than three well-supported stories, include fewer. Clearly state when a detail cannot be verified. Keep the entire briefing under 700 words." },
+        { role: "user", content: "Research today's most significant AI news and produce the daily briefing. Today's date: " + new Date().toISOString().slice(0,10) }
+      ];
+      try {
+        const response = await fetch(GROQ_URL, {
+          method: "POST",
+          headers: { "Authorization": "Bearer " + env.GROQ_API_KEY, "Content-Type": "application/json", "User-Agent": "AsterPersonalAgent/0.6" },
+          body: JSON.stringify({ model: MODEL, messages, tools: [{ type: "browser_search" }], tool_choice: "required", reasoning_effort: "low", max_completion_tokens: 1800, temperature: 1 })
+        });
+        if (!response.ok) {
+          await env.ASTER_MEMORY.put("briefing:status", JSON.stringify({ status: "error", message: "The scheduled research run could not complete (HTTP " + response.status + ").", createdAt: new Date().toISOString() }));
+          return;
+        }
+        const data = await response.json();
+        const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+        if (typeof content === "string" && content.trim()) {
+          await env.ASTER_MEMORY.put("briefing:latest", JSON.stringify({ content: content.trim(), createdAt: new Date().toISOString() }));
+          await env.ASTER_MEMORY.put("briefing:status", JSON.stringify({ status: "success", createdAt: new Date().toISOString() }));
+        }
+      } catch (error) {
+        await env.ASTER_MEMORY.put("briefing:status", JSON.stringify({ status: "error", message: "The scheduled research run failed.", createdAt: new Date().toISOString() }));
+      }
+    })());
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/") {
@@ -226,7 +268,7 @@ export default {
         "referrer-policy": "no-referrer"
       }});
     }
-    if (!["/chat", "/history", "/memory"].includes(url.pathname)) return new Response("Not found", { status: 404 });
+    if (!["/chat", "/history", "/memory", "/briefing"].includes(url.pathname)) return new Response("Not found", { status: 404 });
     if (!env.GROQ_API_KEY || !env.ASTER_ACCESS_PASSWORD || !env.ASTER_MEMORY) {
       const missing = [!env.GROQ_API_KEY && "GROQ_API_KEY", !env.ASTER_ACCESS_PASSWORD && "ASTER_ACCESS_PASSWORD", !env.ASTER_MEMORY && "ASTER_MEMORY KV binding"].filter(Boolean);
       return Response.json({ error: "Aster is not fully configured: " + missing.join(", ") + " missing." }, { status: 503 });
@@ -235,6 +277,14 @@ export default {
     const supplied = auth.startsWith("Bearer ") ? auth.slice(7) : "";
     if (supplied.length !== env.ASTER_ACCESS_PASSWORD.length || supplied !== env.ASTER_ACCESS_PASSWORD) {
       return Response.json({ error: "Access password not accepted." }, { status: 401 });
+    }
+    if (url.pathname === "/briefing" && request.method === "GET") {
+      try {
+        const saved = await env.ASTER_MEMORY.get("briefing:latest", "json");
+        return Response.json({ briefing: saved || null });
+      } catch {
+        return Response.json({ error: "Could not load the latest briefing." }, { status: 500 });
+      }
     }
     const memoryKey = "conversation:main";
     const profileKey = "profile:main";
