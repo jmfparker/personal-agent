@@ -28,6 +28,9 @@ async function recordMetric(env, event) {
       retries: 0, totalLatencyMs: 0, lastUpdated: null
     };
     current.requests += 1;
+    current.totalTokens = (current.totalTokens || 0) + (event.totalTokens || 0);
+    current.promptTokens = (current.promptTokens || 0) + (event.promptTokens || 0);
+    current.completionTokens = (current.completionTokens || 0) + (event.completionTokens || 0);
     if (event.ok) current.successes += 1;
     else current.errors += 1;
     if (event.status === 429) current.rateLimits += 1;
@@ -38,7 +41,7 @@ async function recordMetric(env, event) {
     await env.ASTER_MEMORY.put(key, JSON.stringify(current), { expirationTtl: 60 * 60 * 24 * 14 });
     const eventKey = "ops:events:" + day;
     const events = await env.ASTER_MEMORY.get(eventKey, "json") || [];
-    events.push({ at: new Date().toISOString(), operation: event.operation, status: event.status, latencyMs: event.latencyMs, retry: !!event.retry });
+    events.push({ at: new Date().toISOString(), operation: event.operation, status: event.status, latencyMs: event.latencyMs, retry: !!event.retry, totalTokens: event.totalTokens || 0 });
     await env.ASTER_MEMORY.put(eventKey, JSON.stringify(events.slice(-100)), { expirationTtl: 60 * 60 * 24 * 7 });
   } catch {
     // Observability must never take down a successful agent request.
@@ -51,6 +54,15 @@ export async function groqRequest(env, requestInit, options = {}) {
   const attempts = options.maxAttempts || MAX_ATTEMPTS;
   const operation = options.operation || "chat";
   let lastError;
+  // Conservative best-effort guard against exhausting the provider's daily free quota.
+  // KV is eventually consistent, so this is a soft ceiling rather than a billing-grade limiter.
+  try {
+    const day = new Date().toISOString().slice(0, 10);
+    const daily = await env.ASTER_MEMORY.get("ops:metrics:" + day, "json");
+    if ((daily?.totalTokens || 0) >= 160000 || (daily?.requests || 0) >= 150) {
+      return Response.json({ error: "Aster reached its daily safety limit and paused AI requests to preserve the remaining provider quota. It will resume after the UTC day resets." }, { status: 429 });
+    }
+  } catch {}
   for (let attempt = 0; attempt < attempts; attempt++) {
     const started = Date.now();
     try {
@@ -60,14 +72,16 @@ export async function groqRequest(env, requestInit, options = {}) {
       if (!headers.has("User-Agent")) headers.set("User-Agent", "AsterPersonalAgent/1.0");
       const response = await fetcher(GROQ_URL, { ...requestInit, method: "POST", headers });
       const latencyMs = Date.now() - started;
+      const usage = await response.clone().json().then(data => data?.usage || {}).catch(() => ({}));
+      const usageMetrics = { totalTokens: Number(usage.total_tokens) || 0, promptTokens: Number(usage.prompt_tokens) || 0, completionTokens: Number(usage.completion_tokens) || 0 };
       const transient = [408, 409, 425, 429, 500, 502, 503, 504].includes(response.status);
       if (response.ok || !transient || attempt === attempts - 1) {
-        await recordMetric(env, { operation, status: response.status, ok: response.ok, latencyMs, retry: attempt > 0 });
+        await recordMetric(env, { operation, status: response.status, ok: response.ok, latencyMs, retry: attempt > 0, ...usageMetrics });
         return response;
       }
       const delay = await retryDelay(response, attempt);
       if (delay > MAX_AUTOMATIC_WAIT_MS) {
-        await recordMetric(env, { operation, status: response.status, ok: false, latencyMs, retry: attempt > 0 });
+        await recordMetric(env, { operation, status: response.status, ok: false, latencyMs, retry: attempt > 0, ...usageMetrics });
         return response;
       }
       await recordMetric(env, { operation, status: response.status, ok: false, latencyMs, retry: true });
@@ -102,5 +116,5 @@ export async function readOperationalMetrics(env) {
     env.ASTER_MEMORY.get("ops:metrics:" + day, "json"),
     env.ASTER_MEMORY.get("ops:events:" + day, "json")
   ]);
-  return { date: day, metrics: metrics || { requests: 0, successes: 0, errors: 0, rateLimits: 0, retries: 0, averageLatencyMs: 0 }, recentEvents: events || [] };
+  return { date: day, metrics: metrics || { requests: 0, successes: 0, errors: 0, rateLimits: 0, retries: 0, totalTokens: 0, promptTokens: 0, completionTokens: 0, averageLatencyMs: 0 }, recentEvents: events || [] };
 }
