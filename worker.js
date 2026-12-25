@@ -250,7 +250,7 @@ a{color:#a8d9d0!important}
 <div style="display:flex;gap:9px;flex-wrap:wrap;margin:10px 0;padding:12px;background:#151d26;border:1px solid #344653;border-radius:12px">
 <label style="font-size:12px;color:#b8c6d1">Runs/hour<input id="maxRunsHour" type="number" min="1" max="60" style="display:block;width:82px;margin-top:5px;padding:8px;border-radius:8px;background:#0d1821;color:white;border:1px solid #344958"></label>
 <label style="font-size:12px;color:#b8c6d1">Runs/day<input id="maxRunsDay" type="number" min="1" max="100" style="display:block;width:82px;margin-top:5px;padding:8px;border-radius:8px;background:#0d1821;color:white;border:1px solid #344958"></label>
-<label style="font-size:12px;color:#b8c6d1">Daily token budget<input id="dailyTokenBudget" type="number" min="5000" max="80000" step="1000" style="display:block;width:112px;margin-top:5px;padding:8px;border-radius:8px;background:#0d1821;color:white;border:1px solid #344958"></label>
+<label style="font-size:12px;color:#b8c6d1">Daily token budget<input id="dailyTokenBudget" type="number" min="5000" max="10000000" step="1000" style="display:block;width:112px;margin-top:5px;padding:8px;border-radius:8px;background:#0d1821;color:white;border:1px solid #344958"></label>
 <button id="saveAgentSettings" type="button" style="align-self:end">Save limits</button>
 </div>
 <pre id="systemText" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto;background:#15171c;border:1px solid #41444d;border-radius:12px;padding:13px;font:13px/1.5 ui-monospace,monospace">Loading Aster status...</pre>
