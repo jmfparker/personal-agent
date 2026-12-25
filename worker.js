@@ -155,7 +155,7 @@ footer{font-size:11px;color:#777e89;text-align:center;padding:0 8px 8px}
 </style>
 </head>
 <body>
-<header><div><div class="brand">Aster</div><div class="status" id="status">Your independent AI assistant</div></div><div style="display:flex;gap:8px"><button id="briefing" type="button">Daily briefing</button><button id="tasks" type="button">Tasks</button><button id="memory" type="button">Memory</button><button id="clear" type="button">Clear chat</button></div></header>
+<header><div><div class="brand">Aster</div><div class="status" id="status">Your independent AI assistant</div></div><div style="display:flex;gap:8px"><button id="briefing" type="button">Daily NBA pick</button><button id="tasks" type="button">Tasks</button><button id="memory" type="button">Memory</button><button id="clear" type="button">Clear chat</button></div></header>
 <main><div id="messages"><div id="intro">I'm Aster.<br>What would you like to work on?</div></div>
 <form id="form"><textarea id="input" rows="1" placeholder="Message Aster..." aria-label="Message Aster"></textarea><button id="send" type="submit">Send</button></form>
 <footer>Your conversation is saved privately so it follows you between sessions.</footer></main>
@@ -295,15 +295,15 @@ $("taskForm").addEventListener("submit",async e=>{e.preventDefault();const value
 async function openMemory(){try{$("memoryStatus").textContent="Loading memory...";const r=await fetch("/memory",{headers:{"Authorization":"Bearer "+token}});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load memory.");$("memoryText").value=d.memory||"";$("memoryStatus").textContent=d.memory?"Loaded. Edit any detail you want to change or remove.":"No long-term memory saved yet.";$("memoryPanel").style.display="flex";$("memoryText").focus();}catch(e){$("status").textContent=e.message;}}
 async function saveMemory(){try{$("saveMemory").disabled=true;$("memoryStatus").textContent="Saving...";const r=await fetch("/memory",{method:"PUT",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({memory:$("memoryText").value})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not save memory.");$("memoryText").value=d.memory||"";$("memoryStatus").textContent="Saved successfully.";$("status").textContent="Long-term memory updated";}catch(e){$("memoryStatus").textContent=e.message;}finally{$("saveMemory").disabled=false;}}
 $("briefing").addEventListener("click",async()=>{
-  $("status").textContent="Loading daily briefing...";
+  $("status").textContent="Loading daily NBA pick...";
   try{
     const r=await fetch("/briefing",{headers:{"Authorization":"Bearer "+token}});
     const d=await r.json();
     if(!r.ok)throw new Error(d.error||"Could not load briefing.");
-    if(!d.briefing){const el=document.createElement("div");el.className="msg assistant";el.textContent=d.status&&d.status.status==="error"?"The latest scheduled briefing failed: "+(d.status.message||"unknown error")+" Try again after the next scheduled run.":"No daily briefing yet. Aster's first scheduled run will appear here after the next daily trigger.";$("messages").appendChild(el);}
+    if(!d.briefing){const el=document.createElement("div");el.className="msg assistant";el.textContent=d.status&&d.status.status==="error"?"The latest scheduled briefing failed: "+(d.status.message||"unknown error")+" Try again after the next scheduled run.":"No daily NBA pick yet. Aster's first scheduled pick will appear here after the next daily run.";$("messages").appendChild(el);}
     else{
       const el=document.createElement("div");el.className="msg assistant";
-      const heading=document.createElement("strong");heading.textContent="Daily AI briefing · "+new Date(d.briefing.createdAt).toLocaleString();el.appendChild(heading);el.appendChild(document.createTextNode("\\n\\n"));
+      const heading=document.createElement("strong");heading.textContent="Daily NBA betting pick · "+new Date(d.briefing.createdAt).toLocaleString();el.appendChild(heading);el.appendChild(document.createTextNode("\\n\\n"));
       const re=/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;let last=0,match;
       while((match=re.exec(d.briefing.content))){el.appendChild(document.createTextNode(d.briefing.content.slice(last,match.index)));const a=document.createElement("a");a.textContent=match[1];a.href=match[2];a.target="_blank";a.rel="noopener noreferrer";a.style.color="#a9c7ff";a.style.textDecoration="underline";el.appendChild(a);last=re.lastIndex;}
       el.appendChild(document.createTextNode(d.briefing.content.slice(last)));$("messages").appendChild(el);
@@ -347,11 +347,11 @@ export default {
       console.log(JSON.stringify({ event: "aster_heartbeat", scheduledAt: scheduledAt.toISOString(), pendingAutoTasks: pendingAutoTasks.length }));
       const isHeavyRun = scheduledAt.getUTCMinutes() === 0 && [3, 9, 15, 21].includes(scheduledAt.getUTCHours());
       if (!isHeavyRun || !env.GROQ_API_KEY) return;
-      // Keep the daily briefing once per day; task checks run every six hours.
+      // Generate one NBA betting pick once per day; task checks run every six hours.
       if (scheduledAt.getUTCHours() === 15) {
         const messages = [
-          { role: "system", content: "You are Aster, an independent research assistant. Prepare a concise daily briefing of the three most significant AI developments reported in the last 24 hours. Use web search. Prioritize primary sources and reputable original reporting. For each item provide a headline, 2-3 sentence factual summary, publication date, and a direct clickable Markdown link to the original article or announcement. Never invent facts, dates, or URLs. If there are fewer than three well-supported stories, include fewer. Clearly state when a detail cannot be verified. Keep the entire briefing under 700 words." },
-          { role: "user", content: "Research today's most significant AI news and produce the daily briefing. Today's date: " + new Date().toISOString().slice(0,10) }
+          { role: "system", content: "You are Aster, an independent NBA betting research analyst. Each day, identify the single strongest-supported straight bet for an NBA game scheduled that day, specifically a market and price currently offered by FanDuel. Use live web search to check the current NBA schedule, injuries and lineup news, recent team/player performance, matchup factors, and FanDuel odds. Do not assume a market or price exists: only name a FanDuel bet when you can verify the exact matchup, market, line, odds, and that FanDuel is the sportsbook offering it from a current direct FanDuel page or reliable current odds source clearly identifying FanDuel. Include the game start time and date, bet type and exact line, FanDuel American odds, implied probability, concise evidence-based reasoning, key risks, and direct clickable source links. Prefer a single straight bet, not a parlay. Do not claim certainty, guaranteed outcomes, or fabricated positive expected value. If you cannot verify current FanDuel odds, there are no NBA games that day, or no wager is sufficiently supported, explicitly say NO BET and explain why rather than forcing a pick. Do not recommend a stake size or encourage chasing losses. Keep the report concise and clearly distinguish verified facts from analysis." },
+          { role: "user", content: "Research today's NBA slate and find the single strongest-supported FanDuel bet, if any. Today's date: " + new Date().toISOString().slice(0,10) }
         ];
         try {
           const response = await groqRequest(env, {
@@ -360,13 +360,13 @@ export default {
             body: JSON.stringify({ model: MODEL, messages, tools: [{ type: "browser_search" }], tool_choice: "required", reasoning_effort: "low", max_completion_tokens: 1800, temperature: 1 })
           });
           if (!response.ok) {
-            await env.ASTER_MEMORY.put("briefing:status", JSON.stringify({ status: "error", message: "The scheduled research run could not complete (HTTP " + response.status + ").", createdAt: new Date().toISOString() }));
+            await env.ASTER_MEMORY.put("nba-pick:status", JSON.stringify({ status: "error", message: "The scheduled research run could not complete (HTTP " + response.status + ").", createdAt: new Date().toISOString() }));
             return;
           }
           const data = await response.json();
           const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
           if (typeof content === "string" && content.trim()) {
-            await env.ASTER_MEMORY.put("briefing:latest", JSON.stringify({ content: content.trim(), createdAt: new Date().toISOString() }));
+            await env.ASTER_MEMORY.put("nba-pick:latest", JSON.stringify({ content: content.trim(), createdAt: new Date().toISOString() }));
             await env.ASTER_MEMORY.put("briefing:status", JSON.stringify({ status: "success", createdAt: new Date().toISOString() }));
           }
         } catch (error) {
