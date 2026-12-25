@@ -538,8 +538,24 @@ export default {
     if (url.pathname === "/report" && request.method === "GET") {
       try {
         const day = new Date().toISOString().slice(0, 10);
-        const report = await env.ASTER_MEMORY.get("ops:daily-report:" + day, "json") || await env.ASTER_MEMORY.get("ops:daily-report:latest", "json");
-        return Response.json({ report: report || null }, { headers: { "cache-control": "no-store" } });
+        let report = await env.ASTER_MEMORY.get("ops:daily-report:" + day, "json");
+        if (!report) {
+          const [m, ts, auto, nba] = await Promise.all([
+            env.ASTER_MEMORY.get("ops:metrics:" + day, "json"), env.ASTER_MEMORY.get("tasks:main", "json"),
+            env.ASTER_MEMORY.get("tasks:auto-run-status", "json"), env.ASTER_MEMORY.get("nba-pick:status", "json")
+          ]);
+          const todays = (ts || []).filter(t => (t.lastRunAt || t.lastAutoRunAt || "").startsWith(day));
+          report = { date: day, generatedAt: new Date().toISOString(), generatedOnDemand: true, summary: {
+            aiRequests: m?.requests || 0, successfulRequests: m?.successes || 0, failedRequests: m?.errors || 0,
+            rateLimits: m?.rateLimits || 0, retries: m?.retries || 0, tokensReportedByProvider: m?.totalTokens || 0,
+            averageLatencyMs: m?.averageLatencyMs || 0, tasksWorked: todays.length,
+            tasksAwaitingReview: todays.filter(t => t.status === "awaiting_review").length,
+            pendingAutoTasks: (ts || []).filter(t => t.autoRun === true && !t.done && Array.isArray(t.steps) && t.steps.some(s => !s.done)).length
+          }, latestTaskRun: auto || null, nbaPickStatus: nba || null };
+          await env.ASTER_MEMORY.put("ops:daily-report:" + day, JSON.stringify(report), { expirationTtl: 2592000 });
+          await env.ASTER_MEMORY.put("ops:daily-report:latest", JSON.stringify(report), { expirationTtl: 2592000 });
+        }
+        return Response.json({ report }, { headers: { "cache-control": "no-store" } });
       } catch { return Response.json({ error: "Could not load Aster's daily report." }, { status: 500 }); }
     }
     if (url.pathname === "/briefing" && request.method === "GET") {
