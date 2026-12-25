@@ -85,22 +85,38 @@ async function readWorkspaceContext(env) {
 async function runNbaResearch(env) {
   if (!env.GROQ_API_KEY) throw new Error("Aster's AI provider is not configured.");
   const now = new Date(), date = now.toISOString().slice(0,10);
-  const messages = [
-    { role: "system", content: "You are Aster's NBA research analyst. Conduct thorough current-data analysis to identify up to THREE strongest-supported individual NBA bets currently available at FanDuel, ranked #1 to #3. Search and cross-check: today's/upcoming schedules and tip times; team/player records and standings; player/team box-score stats; advanced metrics (usage, pace, offensive/defensive rating, true shooting, rebound/assist rates, on/off and matchup data); recent form and minutes/role trends; opponent tendencies; injuries, status designations, expected starters and lineup news; rest, travel and back-to-backs; current betting markets and odds. Consider player props and game markets, but select only the best-supported bets, not a quota. For every pick verify exact market, line and American odds currently available at FanDuel, preferably from a current direct FanDuel page or reliable live odds source explicitly identifying FanDuel. If FanDuel availability or exact price cannot be verified, do not present it as an available pick. Never fabricate odds, lines, injuries, stats, links or sources. Include rank, game/start time/timezone, player/team and market, exact line, FanDuel odds, implied probability, key stats/context, matchup reasoning, injury/lineup dependencies, risks, and why it ranks there. Cite factual claims with clickable Markdown source links. Clearly distinguish verified facts from analysis and flag information that can change. If fewer than three meet the verification standard, return fewer; if none qualify, say NO VERIFIED PICKS. No parlays, stake sizes, chasing losses, guarantees or certainty claims. End noting lines and availability can change." },
-    { role: "user", content: "Run full NBA and FanDuel research now. Date: "+date+". Timestamp: "+now.toISOString()+". Find and rank the best up to three currently available FanDuel NBA picks." }
-  ];
-  const response = await groqRequest(env, { method:"POST", headers:{ "Authorization":"Bearer "+env.GROQ_API_KEY, "Content-Type":"application/json", "User-Agent":"AsterPersonalAgent/0.7" }, body:JSON.stringify({ model:MODEL, messages, tools:[{type:"browser_search"}], tool_choice:"required", reasoning_effort:"low", max_completion_tokens:5000, temperature:0.4 }) });
+  const prompt = [
+    "You are Aster's NBA research analyst. Conduct thorough current-data research to identify up to THREE strongest-supported individual NBA bets currently available at FanDuel, ranked #1 to #3.",
+    "Search and cross-check today's/upcoming schedules and tip times; team/player records and standings; box-score and advanced stats including usage, pace, offensive/defensive rating, true shooting, rebound/assist rates and matchup data; recent form and minutes/role trends; opponent tendencies; injuries, status designations, expected starters and lineup news; rest, travel and back-to-backs; current betting markets and odds.",
+    "For every pick verify the exact market, line and American odds currently available at FanDuel, preferably from a current direct FanDuel page or a reliable live odds source explicitly identifying FanDuel. If FanDuel availability or exact price cannot be verified, do not present it as available. Never fabricate odds, lines, injuries, stats, links or sources.",
+    "Include rank, game/start time/timezone, player/team and market, exact line, FanDuel odds, implied probability, key stats/context, matchup reasoning, injury/lineup dependencies, risks and why it ranks there. Cite factual claims with clickable Markdown source links. Distinguish verified facts from analysis. If fewer than three meet the standard, return fewer; if none qualify, say NO VERIFIED PICKS.",
+    "No parlays, stake sizes, chasing losses, guarantees or certainty claims. End noting lines and availability can change.",
+    "Research date: "+date+". Current timestamp: "+now.toISOString()+"."
+  ].join("\n\n");
+  const response = await groqRequest(env, {
+    method:"POST",
+    headers:{ "Content-Type":"application/json", "User-Agent":"AsterNBAResearch/1.0" },
+    body:JSON.stringify({model:MODEL,input:prompt,tools:[{type:"browser_search"}],tool_choice:"required",reasoning:{effort:"low"},max_output_tokens:5000})
+  }, {operation:"nba_research",endpoint:"https://api.groq.com/openai/v1/responses"});
   const data=await response.json().catch(()=>({}));
-  if(!response.ok) throw new Error(String(data?.error?.message||"Live research failed (HTTP "+response.status+").").slice(0,500));
-  const text=data?.choices?.[0]?.message?.content;
-  if(typeof text!=="string"||!text.trim()) throw new Error("The research service returned no report.");
-  const report={content:text.trim(),createdAt:new Date().toISOString(),date};
+  if(!response.ok) {
+    const providerMessage=String(data?.error?.message||data?.message||"Unknown provider error").replace(/[\r\n]+/g," ").slice(0,320);
+    const code=String(data?.error?.code||data?.error?.type||"provider_error").slice(0,80);
+    throw new Error("Groq Responses API HTTP "+response.status+" ("+code+"): "+providerMessage);
+  }
+  const outputParts=Array.isArray(data?.output)?data.output.filter(item=>item?.type==="message").flatMap(item=>Array.isArray(item.content)?item.content:[]).filter(item=>item?.type==="output_text"&&typeof item.text==="string").map(item=>item.text):[];
+  const reportText=(typeof data?.output_text==="string"&&data.output_text.trim())?data.output_text.trim():outputParts.join("\n\n").trim();
+  if(!reportText) {
+    const state=String(data?.status||"unknown");
+    const detail=String(data?.incomplete_details?.reason||"no output_text returned").slice(0,120);
+    throw new Error("Groq research returned no report (status: "+state+"; "+detail+").");
+  }
+  const report={content:reportText,createdAt:new Date().toISOString(),date};
   await env.ASTER_MEMORY.put("nba-pick:latest",JSON.stringify(report),{expirationTtl:604800});
-  await env.ASTER_MEMORY.put("nba-pick:status",JSON.stringify({status:"success",createdAt:report.createdAt,source:"on_demand",picksRequested:3}),{expirationTtl:604800});
-  await appendActivity(env,{type:"nba_research",summary:"Completed on-demand NBA/FanDuel research; generated ranked picks report."});
+  await env.ASTER_MEMORY.put("nba-pick:status",JSON.stringify({status:"success",createdAt:report.createdAt,source:"on_demand",picksRequested:3,providerApi:"responses"}),{expirationTtl:604800});
+  await appendActivity(env,{type:"nba_research",summary:"Completed on-demand NBA/FanDuel research using Groq Responses API."});
   return report;
 }
-
 
 async function searchPublicWeb(query) {
   try {
