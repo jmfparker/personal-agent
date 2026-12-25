@@ -91,7 +91,8 @@ async function runNbaResearch(env) {
       "You are Aster's NBA research analyst. Conduct thorough current-data research to identify up to THREE strongest-supported individual NBA bets currently available at FanDuel, ranked #1 to #3.",
       "Search and cross-check today's/upcoming schedules and tip times; team/player records and standings; box-score and advanced stats including usage, pace, offensive/defensive rating, true shooting, rebound/assist rates and matchup data; recent form and minutes/role trends; opponent tendencies; injuries, status designations, expected starters and lineup news; rest, travel and back-to-backs; current betting markets and odds.",
       "For every pick verify the exact market, line and American odds currently available at FanDuel, preferably from a current direct FanDuel page or a reliable live odds source explicitly identifying FanDuel. If FanDuel availability or exact price cannot be verified, do not present it as available. Never fabricate odds, lines, injuries, stats, links or sources.",
-      "Include rank, game/start time/timezone, player/team and market, exact line, FanDuel odds, implied probability, key stats/context, matchup reasoning, injury/lineup dependencies, risks and why it ranks there. Cite factual claims with clickable Markdown source links. Distinguish verified facts from analysis. If fewer than three meet the standard, return fewer; if none qualify, say NO VERIFIED PICKS.",
+      "Write for a normal person, not a betting-data terminal. Do NOT use a Markdown table, dense paragraphs, HTML, raw citation markers, footnote codes, or repeated boilerplate. Use this exact compact plain-text structure with blank lines: a one-sentence friendly intro; then for each pick: 'PICK 1 — Player — Over/Under X.X points/rebounds/assists' on its own line, 'Game: Away at Home · tip time and timezone', 'FanDuel: odds · implied probability', 'Why: two short plain-English sentences using the strongest verified stats and matchup context', and 'Risk: one short sentence about the most important injury/minutes/matchup uncertainty'. Separate picks with a blank line and a simple '---'. After the picks add 'My ranking' with one short sentence per pick explaining the ranking based on estimated value and confidence, not just the highest implied probability. Finish with one concise note that lines can move and should be rechecked before betting. Put source URLs in a short 'Sources' section at the very end, one source per line with a descriptive name and full URL; no inline citation clutter. Keep the whole answer under 700 words and use conversational wording.",
+      "Use the exact market and line consistently: if the market is Over 25.5 points, do not label it '25+ points'. Calculate American-odds implied probability correctly (negative odds: abs(odds)/(abs(odds)+100); positive odds: 100/(odds+100)). Do not invent precision or claim a pick is value unless the estimated probability supports it. If fewer than three qualify, return fewer. If none qualify, say NO VERIFIED PICKS and do not include example picks or a conflicting disclaimer.",
       "No parlays, stake sizes, chasing losses, guarantees or certainty claims. End noting lines and availability can change.",
       "Research date: "+date+". Current timestamp: "+now.toISOString()+"."
     ].join("\\n\\n");
@@ -554,10 +555,10 @@ $("briefing").addEventListener("click",async()=>{
     try{d=JSON.parse(responseText);}catch(parseError){throw new Error("Aster returned non-JSON data: "+responseText.slice(0,180));}
     if(!r.ok)throw new Error(d.error||"Could not complete NBA research.");
     const created=Date.parse(d?.briefing?.createdAt||"");
-    const stamp=Number.isFinite(created)?new Date(created).toISOString():"time unavailable";
-    const raw="NBA FanDuel research · "+stamp+"\\n\\n"+String(d?.briefing?.content||"");
-    // Plain-text display keeps a successful report independent of citation URL parsing.
-    el.textContent=raw;
+    const stamp=Number.isFinite(created)?new Date(created).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"just now";
+    const report=String(d?.briefing?.content||"").trim();
+    el.classList.add("nba-report");
+    el.textContent="Here's the latest NBA research · "+stamp+"\\n\\n"+report;
     $("status").textContent="NBA research complete";
   }catch(e){el.textContent="NBA research failed ["+researchStage+"]: "+e.message;$("status").textContent="Research failed";}
   finally{$("briefing").disabled=false;}
