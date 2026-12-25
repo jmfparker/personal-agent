@@ -1,3 +1,4 @@
+import { groqRequest, cachedJson, readOperationalMetrics } from "./runtime.js";
 const MODEL = "openai/gpt-oss-20b";
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 
@@ -332,7 +333,7 @@ export default {
         { role: "user", content: "Research today's most significant AI news and produce the daily briefing. Today's date: " + new Date().toISOString().slice(0,10) }
       ];
       try {
-        const response = await fetch(GROQ_URL, {
+        const response = await groqRequest(env, {
           method: "POST",
           headers: { "Authorization": "Bearer " + env.GROQ_API_KEY, "Content-Type": "application/json", "User-Agent": "AsterPersonalAgent/0.6" },
           body: JSON.stringify({ model: MODEL, messages, tools: [{ type: "browser_search" }], tool_choice: "required", reasoning_effort: "low", max_completion_tokens: 1800, temperature: 1 })
@@ -376,7 +377,7 @@ export default {
     if (url.pathname === "/diagnostic" && request.method === "GET") {
       return new Response(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aster password check</title><main style="font:16px system-ui;max-width:420px;margin:15vh auto;padding:24px"><h2>Aster password check</h2><p>Enter the same password you use to unlock Aster. It is checked on the server and never displayed or saved by this page.</p><form id="f"><input id="p" type="password" autocomplete="off" required style="box-sizing:border-box;width:100%;padding:12px"><button style="margin-top:12px;padding:10px">Check password</button></form><p id="result"></p></main><script>document.getElementById("f").addEventListener("submit",async e=>{e.preventDefault();const p=document.getElementById("p");const result=document.getElementById("result");const password=p.value;p.value="";result.textContent="Checking...";try{const r=await fetch("/diagnostic",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password})});const d=await r.json();if(!d.matches){result.textContent="NO MATCH: the password entered differs from the deployed secret.";return;}result.textContent="Password matches. Testing Aster's actual login request...";const h=await fetch("/history",{headers:{"Authorization":"Bearer "+password,"Cache-Control":"no-store"}});const body=await h.json().catch(()=>({}));result.textContent=h.status===200?"MATCH + LOGIN API ACCEPTED (HTTP 200). The issue is in the page's login flow.":"MATCH, BUT LOGIN API RETURNED HTTP "+h.status+": "+(body.error||"No error details.");}catch{result.textContent="Check failed. Try again.";}});</script>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
-    if (!["/chat", "/history", "/memory", "/briefing", "/tasks", "/tasks/plan"].includes(url.pathname)) return new Response("Not found", { status: 404 });
+    if (!["/chat", "/history", "/memory", "/briefing", "/tasks", "/tasks/plan", "/metrics"].includes(url.pathname)) return new Response("Not found", { status: 404 });
     if (!env.GROQ_API_KEY || !env.ASTER_ACCESS_PASSWORD || !env.ASTER_MEMORY) {
       const missing = [!env.GROQ_API_KEY && "GROQ_API_KEY", !env.ASTER_ACCESS_PASSWORD && "ASTER_ACCESS_PASSWORD", !env.ASTER_MEMORY && "ASTER_MEMORY KV binding"].filter(Boolean);
       return Response.json({ error: "Aster is not fully configured: " + missing.join(", ") + " missing." }, { status: 503 });
@@ -386,6 +387,14 @@ export default {
     const expectedPassword = env.ASTER_ACCESS_PASSWORD.trim();
     if (supplied.length !== expectedPassword.length || supplied !== expectedPassword) {
       return Response.json({ error: "Access password not accepted." }, { status: 401 });
+    }
+    if (url.pathname === "/metrics" && request.method === "GET") {
+      try {
+        const report = await readOperationalMetrics(env);
+        return Response.json(report, { headers: { "cache-control": "no-store" } });
+      } catch {
+        return Response.json({ error: "Could not load operational metrics." }, { status: 500 });
+      }
     }
     if (url.pathname === "/briefing" && request.method === "GET") {
       try {
@@ -406,7 +415,7 @@ export default {
         const task = tasks.find(item => item.id === body.id);
         if (!task) return Response.json({ error: "Task not found." }, { status: 404 });
         const profile = await env.ASTER_MEMORY.get("profile:main") || "";
-        const response = await fetch(GROQ_URL, {
+        const response = await groqRequest(env, {
           method: "POST",
           headers: { "Authorization": "Bearer " + env.GROQ_API_KEY, "Content-Type": "application/json", "User-Agent": "AsterPersonalAgent/0.7" },
           body: JSON.stringify({
@@ -558,7 +567,7 @@ export default {
         // Groq can occasionally reject malformed tool arguments from the model.
         // Retry those specific failures with progressively lower temperature.
         for (let attempt = 0; attempt < 3; attempt++) {
-          upstream = await fetch(GROQ_URL, {
+          upstream = await groqRequest(env, {
             method: "POST",
             headers: {
               "Authorization": "Bearer " + env.GROQ_API_KEY,
@@ -602,7 +611,7 @@ export default {
           let args = {};
           try { args = JSON.parse(call.function.arguments || "{}"); } catch {}
           const query = typeof args.query === "string" ? args.query.trim().slice(0, 300) : "";
-          const searchResults = query ? await searchPublicWeb(query) : [];
+          const searchResults = query ? (await cachedJson(env, "web-search:" + query.toLowerCase(), 900, () => searchPublicWeb(query))).value : [];
           modelMessages.push({
             role: "tool",
             tool_call_id: call.id,
@@ -612,7 +621,7 @@ export default {
       }
       // If the search/tool loop reaches its limit, make one final plain-answer request.
       if (typeof reply !== "string" || !reply.trim()) {
-        const finalAttempt = await fetch(GROQ_URL, {
+        const finalAttempt = await groqRequest(env, {
           method: "POST",
           headers: {
             "Authorization": "Bearer " + env.GROQ_API_KEY,
@@ -655,7 +664,7 @@ export default {
       const userExchangeCount = messages.filter(m => m.role === "user").length;
       if (explicitMemoryRequest || userExchangeCount % 4 === 0) try {
         const currentProfile = await env.ASTER_MEMORY.get(profileKey) || "";
-        const memoryResult = await fetch(GROQ_URL, {
+        const memoryResult = await groqRequest(env, {
           method: "POST",
           headers: {
             "Authorization": "Bearer " + env.GROQ_API_KEY,
