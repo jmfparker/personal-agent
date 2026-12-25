@@ -18,13 +18,14 @@ export function easternDate(value) {
   return get("year") + "-" + get("month") + "-" + get("day");
 }
 
-export function parseCandidateJson(text) {
+
+export function parseJsonAfterMarker(text, markerName, arrayKey) {
   const source = String(text || "");
-  const marker = source.match(/CANDIDATES_JSON\s*:\s*/i);
-  if (!marker) return [];
+  const marker = source.match(new RegExp(markerName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*:\\s*", "i"));
+  if (!marker) return null;
   const tail = source.slice(marker.index + marker[0].length);
   const start = tail.indexOf("{");
-  if (start < 0) return [];
+  if (start < 0) return null;
   let depth = 0, quoted = false, escaped = false, end = -1;
   for (let i = start; i < tail.length; i++) {
     const ch = tail[i];
@@ -38,11 +39,19 @@ export function parseCandidateJson(text) {
     else if (ch === "{") depth++;
     else if (ch === "}" && --depth === 0) { end = i + 1; break; }
   }
-  if (end < 0) return [];
+  if (end < 0) return null;
   try {
     const parsed = JSON.parse(tail.slice(start, end));
-    return Array.isArray(parsed?.candidates) ? parsed.candidates.slice(0, 20) : [];
-  } catch { return []; }
+    return arrayKey ? (Array.isArray(parsed?.[arrayKey]) ? parsed[arrayKey] : null) : parsed;
+  } catch { return null; }
+}
+
+export function parseCandidateJson(text) {
+  return parseJsonAfterMarker(text, "CANDIDATES_JSON", "candidates")?.slice(0, 20) || [];
+}
+
+export function parseCandidateAuditJson(text) {
+  return parseJsonAfterMarker(text, "CANDIDATE_AUDIT_JSON", "results") || [];
 }
 
 export function validateCandidateAgainstSchedule(candidate, schedule, nowMs = Date.now()) {
