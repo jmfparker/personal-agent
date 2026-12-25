@@ -472,7 +472,7 @@ async function runNbaResearch(env) {
       const candidateGames = (() => { try { return JSON.parse(candidateRecord?.recentStatsSummary || "[]"); } catch { return []; } })();
       const categoryMatches = Boolean(candidateRecord) && marketCategoryMatches(candidateRecord.propCategory, heading);
       const empirical = categoryMatches ? calculateEmpiricalHitRate(candidateGames, candidateRecord.propCategory, Number(exactLine), side, 10) : { ok: false, reason: "candidate prop category does not match audited market" };
-      const selectedSportsbook = (marketLine.match(/^([^·|]+?)(?:\\s*[·|]|$)/) || [])[1]?.trim() || "";
+      const selectedSportsbook = (marketLine.match(/^([^·|]+)/) || [])[1]?.trim() || "";
       const availabilityConfirmsMarket = Boolean(playerEvidence) &&
         playerEvidence.includes(exactLine) &&
         playerEvidence.includes(exactOdds) &&
