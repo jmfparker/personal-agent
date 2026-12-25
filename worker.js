@@ -80,6 +80,27 @@ async function readWorkspaceContext(env) {
 }
 
 
+// On-demand NBA research: return up to three currently verifiable FanDuel picks.
+async function runNbaResearch(env) {
+  if (!env.GROQ_API_KEY) throw new Error("Aster's AI provider is not configured.");
+  const now = new Date(), date = now.toISOString().slice(0,10);
+  const messages = [
+    { role: "system", content: "You are Aster's NBA research analyst. Conduct thorough current-data analysis to identify up to THREE strongest-supported individual NBA bets currently available at FanDuel, ranked #1 to #3. Search and cross-check: today's/upcoming schedules and tip times; team/player records and standings; player/team box-score stats; advanced metrics (usage, pace, offensive/defensive rating, true shooting, rebound/assist rates, on/off and matchup data); recent form and minutes/role trends; opponent tendencies; injuries, status designations, expected starters and lineup news; rest, travel and back-to-backs; current betting markets and odds. Consider player props and game markets, but select only the best-supported bets, not a quota. For every pick verify exact market, line and American odds currently available at FanDuel, preferably from a current direct FanDuel page or reliable live odds source explicitly identifying FanDuel. If FanDuel availability or exact price cannot be verified, do not present it as an available pick. Never fabricate odds, lines, injuries, stats, links or sources. Include rank, game/start time/timezone, player/team and market, exact line, FanDuel odds, implied probability, key stats/context, matchup reasoning, injury/lineup dependencies, risks, and why it ranks there. Cite factual claims with clickable Markdown source links. Clearly distinguish verified facts from analysis and flag information that can change. If fewer than three meet the verification standard, return fewer; if none qualify, say NO VERIFIED PICKS. No parlays, stake sizes, chasing losses, guarantees or certainty claims. End noting lines and availability can change." },
+    { role: "user", content: "Run full NBA and FanDuel research now. Date: "+date+". Timestamp: "+now.toISOString()+". Find and rank the best up to three currently available FanDuel NBA picks." }
+  ];
+  const response = await groqRequest(env, { method:"POST", headers:{ "Authorization":"Bearer "+env.GROQ_API_KEY, "Content-Type":"application/json", "User-Agent":"AsterPersonalAgent/0.7" }, body:JSON.stringify({ model:MODEL, messages, tools:[{type:"browser_search"}], tool_choice:"required", reasoning_effort:"low", max_completion_tokens:5000, temperature:0.4 }) });
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok) throw new Error(String(data?.error?.message||"Live research failed (HTTP "+response.status+").").slice(0,500));
+  const text=data?.choices?.[0]?.message?.content;
+  if(typeof text!=="string"||!text.trim()) throw new Error("The research service returned no report.");
+  const report={content:text.trim(),createdAt:new Date().toISOString(),date};
+  await env.ASTER_MEMORY.put("nba-pick:latest",JSON.stringify(report),{expirationTtl:604800});
+  await env.ASTER_MEMORY.put("nba-pick:status",JSON.stringify({status:"success",createdAt:report.createdAt,source:"on_demand",picksRequested:3}),{expirationTtl:604800});
+  await appendActivity(env,{type:"nba_research",summary:"Completed on-demand NBA/FanDuel research; generated ranked picks report."});
+  return report;
+}
+
+
 async function searchPublicWeb(query) {
   try {
     const endpoint = "https://lite.duckduckgo.com/lite/?q=" + encodeURIComponent(query);
@@ -282,7 +303,7 @@ a{color:#a8d9d0!important}
 </style>
 </head>
 <body>
-<header><div class="brandwrap"><div class="brandmark">✳</div><div><div class="brand">Aster</div><div class="status" id="status">Your independent AI assistant</div></div></div><nav class="nav" aria-label="Aster tools"><button id="briefing" type="button">Daily NBA pick</button><button id="system" type="button">System</button><button id="tasks" type="button">Tasks</button><button id="studio" type="button">App Builder</button><button id="memory" type="button">Memory</button><button id="clear" type="button">Clear chat</button></nav></header>
+<header><div class="brandwrap"><div class="brandmark">✳</div><div><div class="brand">Aster</div><div class="status" id="status">Your independent AI assistant</div></div></div><nav class="nav" aria-label="Aster tools"><button id="briefing" type="button">NBA Research</button><button id="system" type="button">System</button><button id="tasks" type="button">Tasks</button><button id="studio" type="button">App Builder</button><button id="memory" type="button">Memory</button><button id="clear" type="button">Clear chat</button></nav></header>
 <main><div id="messages"><div id="intro">I'm Aster.<br>Ready when you are. What would you like to work on?</div></div>
 <form id="form"><textarea id="input" rows="1" placeholder="Message Aster..." aria-label="Message Aster"></textarea><button id="send" type="submit">Send</button></form>
 <footer>Your conversation is saved privately so it follows you between sessions.</footer></main>
@@ -485,21 +506,17 @@ $("refreshSystem").addEventListener("click",loadSystem);
 $("closeSystem").addEventListener("click",()=>$("systemPanel").style.display="none");
 $("systemPanel").addEventListener("click",e=>{if(e.target===$("systemPanel"))$("systemPanel").style.display="none";});
 $("briefing").addEventListener("click",async()=>{
-  $("status").textContent="Loading daily NBA pick...";
+  $("briefing").disabled=true;$("status").textContent="Researching NBA stats, injuries, schedules and FanDuel markets...";
+  const el=document.createElement("div");el.className="msg assistant";el.textContent="Running live NBA research. This may take a little while...";$("messages").appendChild(el);
   try{
-    const r=await fetch("/briefing",{headers:{"Authorization":"Bearer "+token}});
-    const d=await r.json();
-    if(!r.ok)throw new Error(d.error||"Could not load briefing.");
-    if(!d.briefing){const el=document.createElement("div");el.className="msg assistant";el.textContent=d.status&&d.status.status==="error"?"The latest scheduled briefing failed: "+(d.status.message||"unknown error")+" Try again after the next scheduled run.":"No daily NBA pick yet. Aster's first scheduled pick will appear here after the next daily run.";$("messages").appendChild(el);}
-    else{
-      const el=document.createElement("div");el.className="msg assistant";
-      const heading=document.createElement("strong");heading.textContent="Daily NBA betting pick · "+new Date(d.briefing.createdAt).toLocaleString();el.appendChild(heading);el.appendChild(document.createTextNode("\\n\\n"));
-      const re=/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;let last=0,match;
-      while((match=re.exec(d.briefing.content))){el.appendChild(document.createTextNode(d.briefing.content.slice(last,match.index)));const a=document.createElement("a");a.textContent=match[1];a.href=match[2];a.target="_blank";a.rel="noopener noreferrer";a.style.color="#a9c7ff";a.style.textDecoration="underline";el.appendChild(a);last=re.lastIndex;}
-      el.appendChild(document.createTextNode(d.briefing.content.slice(last)));$("messages").appendChild(el);
-    }
-    $("status").textContent="Ready";
-  }catch(e){$("status").textContent=e.message;}
+    const r=await fetch("/nba/research",{method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:"{}"});
+    const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not complete NBA research.");
+    const raw="NBA FanDuel research · "+new Date(d.briefing.createdAt).toLocaleString()+"\\n\\n"+d.briefing.content;
+    el.textContent="";const re=/\\[([^\\]]+)\\]\\((https?:\\/\\/[^\\s)]+)\\)/g;let last=0,match;
+    while((match=re.exec(raw))){el.appendChild(document.createTextNode(raw.slice(last,match.index)));const a=document.createElement("a");a.textContent=match[1];a.href=match[2];a.target="_blank";a.rel="noopener noreferrer";a.style.color="#a9c7ff";a.style.textDecoration="underline";el.appendChild(a);last=re.lastIndex;}
+    el.appendChild(document.createTextNode(raw.slice(last)));$("status").textContent="NBA research complete";
+  }catch(e){el.textContent="NBA research failed: "+e.message;$("status").textContent="Research failed";}
+  finally{$("briefing").disabled=false;}
 });
 $("memory").addEventListener("click",openMemory);
 $("saveMemory").addEventListener("click",saveMemory);
@@ -595,35 +612,7 @@ export default {
       if (await env.ASTER_MEMORY.get(runKey)) return;
       await env.ASTER_MEMORY.put(runKey, scheduledAt.toISOString(), { expirationTtl: 7200 });
       await env.ASTER_MEMORY.put("ops:scheduled-status", JSON.stringify({ status: "running", startedAt: scheduledAt.toISOString(), pendingAutoTasks: pendingAutoTasks.length, taskId: null }), { expirationTtl: 259200 });
-      // Generate the NBA pick once daily; opted-in task work runs every minute.
-      if (scheduledAt.getUTCHours() === 15 && scheduledAt.getUTCMinutes() === 0) {
-        const messages = [
-          { role: "system", content: "You are Aster, an independent NBA betting research analyst. Each day, identify the single strongest-supported straight bet for an NBA game scheduled that day, specifically a market and price currently offered by FanDuel. Use live web search to check the current NBA schedule, injuries and lineup news, recent team/player performance, matchup factors, and FanDuel odds. Do not assume a market or price exists: only name a FanDuel bet when you can verify the exact matchup, market, line, odds, and that FanDuel is the sportsbook offering it from a current direct FanDuel page or reliable current odds source clearly identifying FanDuel. Include the game start time and date, bet type and exact line, FanDuel American odds, implied probability, concise evidence-based reasoning, key risks, and direct clickable source links. Prefer a single straight bet, not a parlay. Do not claim certainty, guaranteed outcomes, or fabricated positive expected value. If you cannot verify current FanDuel odds, there are no NBA games that day, or no wager is sufficiently supported, explicitly say NO BET and explain why rather than forcing a pick. Do not recommend a stake size or encourage chasing losses. Keep the report concise and clearly distinguish verified facts from analysis." },
-          { role: "user", content: "Research today's NBA slate and find the single strongest-supported FanDuel bet, if any. Today's date: " + new Date().toISOString().slice(0,10) }
-        ];
-        try {
-          const response = await groqRequest(env, {
-            method: "POST",
-            headers: { "Authorization": "Bearer " + env.GROQ_API_KEY, "Content-Type": "application/json", "User-Agent": "AsterPersonalAgent/0.6" },
-            body: JSON.stringify({ model: MODEL, messages, tools: [{ type: "browser_search" }], tool_choice: "required", reasoning_effort: "low", max_completion_tokens: 1800, temperature: 1 })
-          });
-          if (!response.ok) {
-            await env.ASTER_MEMORY.put("nba-pick:status", JSON.stringify({ status: "error", message: "The scheduled research run could not complete (HTTP " + response.status + ").", createdAt: new Date().toISOString() }));
-            return;
-          }
-          const data = await response.json();
-          const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-          if (typeof content === "string" && content.trim()) {
-            await env.ASTER_MEMORY.put("nba-pick:latest", JSON.stringify({ content: content.trim(), createdAt: new Date().toISOString() }));
-            await env.ASTER_MEMORY.put("nba-pick:status", JSON.stringify({ status: "success", createdAt: new Date().toISOString() }));
-          }
-        } catch (error) {
-          await env.ASTER_MEMORY.put("nba-pick:status", JSON.stringify({ status: "error", message: "The scheduled research run failed.", createdAt: new Date().toISOString() }));
-        }
-  
-  
-      }
-
+      // NBA research now runs only when requested from the NBA Research button or chat.
       // Cost controls: pause switch, rolling cooldown, per-hour/day run ceilings, and a daily token budget.
       const agentSettings = await readAgentSettings(env);
       const utcDay = scheduledAt.toISOString().slice(0,10);
@@ -869,6 +858,14 @@ export default {
         return Response.json({ report }, { headers: { "cache-control": "no-store" } });
       } catch { return Response.json({ error: "Could not load Aster's daily report." }, { status: 500 }); }
     }
+    if (url.pathname === "/nba/research" && request.method === "POST") {
+      try { const briefing=await runNbaResearch(env); return Response.json({ok:true,briefing},{headers:{"cache-control":"no-store"}}); }
+      catch(error) {
+        const message=String(error.message||"NBA research failed.").slice(0,500);
+        await env.ASTER_MEMORY.put("nba-pick:status",JSON.stringify({status:"error",message,createdAt:new Date().toISOString()}),{expirationTtl:86400});
+        return Response.json({error:message},{status:502});
+      }
+    }
     if (url.pathname === "/briefing" && request.method === "GET") {
       try {
         const [saved, status] = await Promise.all([
@@ -1071,6 +1068,19 @@ export default {
     }
     if (typeof body.message !== "string" || !body.message.trim() || body.message.length > 4000) {
       return Response.json({ error: "Send one message of up to 4,000 characters." }, { status: 400 });
+    }
+    const wantsNbaResearch = /\\b(?:nba|basketball)\\b/i.test(body.message) && /\\b(?:fan.?duel|picks?|bets?|betting|props?|odds|slate|research|analy[sz]e)\\b/i.test(body.message) && /\\b(?:find|look|search|research|analy[sz]e|run|give|show|best|top|rank|check|what are|how are)\\b/i.test(body.message);
+    if (wantsNbaResearch) {
+      try {
+        const report=await runNbaResearch(env);
+        const reply="I ran the live NBA/FanDuel research. Here are the ranked results:\\n\\n"+report.content;
+        const saved=await env.ASTER_MEMORY.get(memoryKey,"json");
+        const messages=Array.isArray(saved)?saved:[];
+        messages.push({role:"user",content:body.message.trim()},{role:"assistant",content:reply});
+        const finalMessages=messages.slice(-12);
+        await env.ASTER_MEMORY.put(memoryKey,JSON.stringify(finalMessages));
+        return Response.json({reply,messages:finalMessages,nbaResearch:true},{headers:{"cache-control":"no-store"}});
+      } catch(error) { return Response.json({error:"NBA research couldn't complete: "+String(error.message||"Please try again.").slice(0,450)},{status:502}); }
     }
     try {
       const saved = await env.ASTER_MEMORY.get(memoryKey, "json");
