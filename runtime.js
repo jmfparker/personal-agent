@@ -91,10 +91,11 @@ export async function groqRequest(env, requestInit, options = {}) {
       headers.set("Authorization", "Bearer " + env.GROQ_API_KEY);
       if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
       if (!headers.has("User-Agent")) headers.set("User-Agent", "AsterPersonalAgent/1.0");
-      const response = await fetcher(GROQ_URL, { ...requestInit, method: "POST", headers });
+      const endpoint = options.endpoint || GROQ_URL;
+      const response = await fetcher(endpoint, { ...requestInit, method: "POST", headers });
       const latencyMs = Date.now() - started;
       const usage = await response.clone().json().then(data => data?.usage || {}).catch(() => ({}));
-      const usageMetrics = { totalTokens: Number(usage.total_tokens) || 0, promptTokens: Number(usage.prompt_tokens) || 0, completionTokens: Number(usage.completion_tokens) || 0 };
+      const usageMetrics = { totalTokens: Number(usage.total_tokens) || 0, promptTokens: Number(usage.prompt_tokens ?? usage.input_tokens) || 0, completionTokens: Number(usage.completion_tokens ?? usage.output_tokens) || 0 };
       const transient = [408, 409, 425, 429, 500, 502, 503, 504].includes(response.status);
       if (response.ok || !transient || attempt === attempts - 1) {
         await recordMetric(env, { operation, status: response.status, ok: response.ok, latencyMs, retry: attempt > 0, ...usageMetrics });
