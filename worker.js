@@ -169,7 +169,7 @@ footer{font-size:11px;color:#777e89;text-align:center;padding:0 8px 8px}
 <div class="right"><button id="cancelMemory" type="button">Cancel</button><button id="saveMemory" type="button">Save changes</button></div>
 </div>
 </div></div>
-<div id="login"><div class="loginbox"><h1>Talk to Aster</h1><div id="loginStatus" role="status" aria-live="polite" style="display:block;margin:12px 0;padding:12px;border:1px solid #596273;border-radius:8px;color:#fff;background:#252a33">Login page loaded. Waiting for password.</div><p>Enter your private access password to open your chat.</p><form id="loginform" onsubmit="document.getElementById(\'loginStatus\').textContent=\'Unlock tapped. Starting login...\';"><input id="password" type="password" autocomplete="current-password" placeholder="Access password" required><button type="submit">Unlock Aster</button></form><div id="error"></div><p class="hint">Your password is kept only for this browser session.</p></div></div>
+<div id="login"><div class="loginbox"><h1>Talk to Aster</h1><div id="loginStatus" role="status" aria-live="polite" style="display:block;margin:12px 0;padding:12px;border:1px solid #596273;border-radius:8px;color:#fff;background:#252a33">Login page loaded. Waiting for password.</div><p>Enter your private access password to open your chat.</p><form id="loginform"><input id="password" type="password" autocomplete="current-password" placeholder="Access password" required><button type="submit" onclick="document.getElementById(\'loginStatus\').textContent=\'Unlock button tapped\';">Unlock Aster</button></form><div id="error"></div><p class="hint">Your password is kept only for this browser session.</p></div></div>
 <script>
 (function(){
 const $=id=>document.getElementById(id);
