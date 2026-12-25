@@ -596,3 +596,5 @@ export default {
     }
   }
 };
+
+// Redeploy to apply the latest GitHub Actions password secret.
