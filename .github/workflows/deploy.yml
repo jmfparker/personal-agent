@@ -24,3 +24,9 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: deploy
+          secrets: |
+            GROQ_API_KEY
+            ASTER_ACCESS_PASSWORD
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          ASTER_ACCESS_PASSWORD: ${{ secrets.ASTER_ACCESS_PASSWORD }}
