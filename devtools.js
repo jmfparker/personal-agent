@@ -75,6 +75,10 @@ export async function handleDevTools(request,env,url) {
     try{
       if(!env.GITHUB_TOKEN) return json({error:"Python sandbox needs the GITHUB_TOKEN Worker secret with Actions: write permission."},503);
       const body=await request.json();
+      const hourKey="dev:python:hour:"+new Date().toISOString().slice(0,13);
+      const hourlyRuns=Number(await env.ASTER_MEMORY.get(hourKey)||"0");
+      if(hourlyRuns>=3)return json({error:"Python sandbox limit reached: three runs per hour. Try again after the hour resets."},429);
+      await env.ASTER_MEMORY.put(hourKey,String(hourlyRuns+1),{expirationTtl:7200});
       const prompt=String(body.prompt||"").trim().slice(0,2500);
       const suppliedCode=String(body.code||"");
       if((!prompt&&!suppliedCode)||suppliedCode.length>18000) return json({error:"Enter a Python task or code sample (maximum 18,000 characters)."},400);
