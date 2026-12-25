@@ -33,6 +33,44 @@ test("does not hammer Groq when quota reset is far away", async () => {
   assert.equal(calls, 1);
 });
 
+test("honors a short Retry-After header", async () => {
+  const env = fakeEnv(); let calls = 0; const waits = [];
+  const result = await groqRequest(env, {}, {
+    fetchImpl: async () => (++calls === 1
+      ? new Response(JSON.stringify({ error: { message: "rate limited" } }), { status: 429, headers: { "retry-after": "2" } })
+      : response(200)),
+    sleepImpl: async ms => waits.push(ms)
+  });
+  assert.equal(result.status, 200);
+  assert.deepEqual(waits, [2000]);
+});
+
+test("does not retry hard quota exhaustion and records the reason", async () => {
+  const env = fakeEnv(); let calls = 0;
+  const result = await groqRequest(env, {}, {
+    fetchImpl: async () => { calls++; return response(429, { error: { code: "insufficient_quota", message: "Daily quota exhausted" } }); },
+    sleepImpl: async () => assert.fail("quota exhaustion must not retry")
+  });
+  assert.equal(result.status, 429);
+  assert.equal(calls, 1);
+  const metrics = await env.ASTER_MEMORY.get("ops:metrics:" + new Date().toISOString().slice(0, 10), "json");
+  assert.equal(metrics.quotaExhausted, 1);
+  assert.equal(metrics.retrySkipped, 1);
+});
+
+test("records and skips a provider reset longer than the safe wait window", async () => {
+  const env = fakeEnv(); let calls = 0;
+  const result = await groqRequest(env, {}, {
+    fetchImpl: async () => { calls++; return response(429, { error: { message: "try again in 2m" } }); },
+    sleepImpl: async () => assert.fail("must not wait two minutes inside a Worker request")
+  });
+  assert.equal(result.status, 429);
+  assert.equal(calls, 1);
+  const events = await env.ASTER_MEMORY.get("ops:events:" + new Date().toISOString().slice(0, 10), "json");
+  assert.equal(events.at(-1).retryReason, "retry_after_too_long");
+  assert.equal(events.at(-1).retryAfterMs, 120000);
+});
+
 test("retries transient server errors but not permanent client errors", async () => {
   const env = fakeEnv(); let calls = 0;
   const recovered = await groqRequest(env, {}, {
