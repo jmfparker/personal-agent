@@ -489,8 +489,9 @@ async function applyBehaviorChangeTask(env, task, tasks) {
   let parsed; try { parsed = JSON.parse(raw); } catch { throw new Error("Aster could not safely interpret this behavior change; no settings were changed."); }
   const directive = typeof parsed.directive === "string" ? parsed.directive.trim() : "";
   const scope = ["communication","workflow","formatting","initiative","other"].includes(parsed.scope) ? parsed.scope : "other";
+  const unsafeDirective = /ignore (all )?(safety|polic|rules)|bypass (safety|restrictions)|override (safety|security)|reveal (secrets|system prompts)|pretend to have access|send (messages|emails)|make purchases|spend money|access private accounts/i.test(directive);
   const now = new Date().toISOString();
-  if (!directive || directive === "BLOCKED") {
+  if (!directive || directive === "BLOCKED" || unsafeDirective) {
     task.status = "blocked"; task.autoRun = false; task.blockedReason = "This request could change safety, privacy, permissions, or tool access and needs explicit review.";
     task.lastRun = "BLOCKED: No behavior changes were made because this request needs explicit review.";
   } else {
