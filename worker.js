@@ -1,7 +1,7 @@
 import { groqRequest, cachedJson, readOperationalMetrics } from "./runtime.js";
 import { handleStudio } from "./app-builder.js";
 import { handleDevTools, handlePythonCallback } from "./devtools.js";
-import { parseCandidateJson, validateCandidateAgainstSchedule, findRosterPlayerId, normalizeTeam, extractRecentGameLog } from "./nba-data.js";
+import { parseCandidateJson, validateCandidateAgainstSchedule, findRosterPlayerId, normalizeTeam, extractRecentGameLog, calculateEmpiricalHitRate, marketCategoryMatches, normalizePlayerName } from "./nba-data.js";
 const MODEL = "openai/gpt-oss-20b";
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const DEFAULT_AGENT_SETTINGS = { autoWorkEnabled: true, maxRunsPerHour: 60, maxRunsPerDay: 60, dailyTokenBudget: 10000000, cooldownUntil: null };
@@ -418,6 +418,11 @@ async function runNbaResearch(env) {
         : "";
       const exactLine = (heading.match(/\b(?:over|under)\s+(\d+(?:\.\d+)?)/i) || [])[1] || "";
       const exactOdds = oddsMatch ? oddsMatch[0].replace(/\s/g, "") : "";
+      const side = (heading.match(/\b(over|under)\b/i) || [])[1] || "";
+      const candidateRecord = verifiedCandidates.find(item => normalizePlayerName(item.fullName) === normalizePlayerName(playerName));
+      const candidateGames = (() => { try { return JSON.parse(candidateRecord?.recentStatsSummary || "[]"); } catch { return []; } })();
+      const categoryMatches = Boolean(candidateRecord) && marketCategoryMatches(candidateRecord.propCategory, heading);
+      const empirical = categoryMatches ? calculateEmpiricalHitRate(candidateGames, candidateRecord.propCategory, Number(exactLine), side, 10) : { ok: false, reason: "candidate prop category does not match audited market" };
       const availabilityConfirmsMarket = Boolean(playerEvidence) &&
         playerEvidence.includes(exactLine) &&
         playerEvidence.includes(exactOdds) &&
@@ -432,11 +437,13 @@ async function runNbaResearch(env) {
       const percentages = [...valueLine.matchAll(/(\d{1,3}(?:\.\d+)?)\s*%/g)].map(match => Number(match[1]));
       const explicitlyUnclear = /unclear|not reliably estimated|negative|speculative|no edge|below break-even|below implied/i.test(valueLine);
       const quantifiedPositiveEdge = percentages.length >= 2 && percentages[0] >= percentages[1] + 1;
-      if (!valueLine || explicitlyUnclear || !quantifiedPositiveEdge) {
+      const empiricalSupportsEdge = empirical.ok && empirical.rate * 100 >= percentages[1] + 1;
+      if (!valueLine || explicitlyUnclear || !quantifiedPositiveEdge || !empiricalSupportsEdge) {
         rejectedReasons.value++;
         continue;
       }
-      accepted.push(section);
+      const sampleLine = "Value: Model estimate " + percentages[0].toFixed(1) + "% vs break-even " + percentages[1].toFixed(1) + "%. Recent ESPN game-log hit rate: " + (empirical.rate * 100).toFixed(1) + "% (" + empirical.hits + "/" + empirical.sampleSize + " games). Historical frequency is supporting evidence, not a guaranteed win probability.";
+      accepted.push(section.replace(/^Value:.*$/im, sampleLine));
     }
 
     // Avoid stale/model-generated schedule claims. Every count, date and status
