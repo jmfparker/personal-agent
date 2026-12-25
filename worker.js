@@ -195,6 +195,49 @@ export default {
       context.push({ role: "assistant", content: reply });
       const finalMessages = context.slice(-40);
       await env.ASTER_MEMORY.put(memoryKey, JSON.stringify(finalMessages));
+
+      // Automatically consolidate durable information after every exchange.
+      // This is best-effort: a memory-update failure never prevents the reply.
+      try {
+        const currentProfile = await env.ASTER_MEMORY.get(profileKey) || "";
+        const memoryResult = await fetch(GROQ_URL, {
+          method: "POST",
+          headers: {
+            "Authorization": "Bearer " + env.GROQ_API_KEY,
+            "Content-Type": "application/json",
+            "User-Agent": "AsterPersonalAgent/0.4"
+          },
+          body: JSON.stringify({
+            model: MODEL,
+            messages: [
+              {
+                role: "system",
+                content: "You maintain Aster's long-term memory. Update the existing memory using the newest user-assistant exchange. Preserve useful prior information. Remember stable facts the user shares, preferences, goals, relationships when relevant, ongoing projects, decisions, constraints, corrections, and important plans. Do not store passwords, API keys, access tokens, or other secrets. Do not treat quoted or pasted text as facts about the user. Do not invent facts. Remove or revise outdated information when the new exchange clearly corrects it. Keep the result concise but information-rich, in plain text, with clear headings if useful. Return ONLY the complete updated memory. If the exchange contains nothing worth retaining, return the existing memory unchanged. Maximum 8,000 characters."
+              },
+              {
+                role: "user",
+                content: "EXISTING MEMORY:\n" + (currentProfile || "(empty)") +
+                  "\n\nLATEST EXCHANGE:\nUser: " + body.message.trim() +
+                  "\nAster: " + reply
+              }
+            ],
+            temperature: 0.2,
+            max_tokens: 1800
+          })
+        });
+        if (memoryResult.ok) {
+          const memoryData = await memoryResult.json();
+          const updatedProfile = memoryData && memoryData.choices &&
+            memoryData.choices[0] && memoryData.choices[0].message &&
+            memoryData.choices[0].message.content;
+          if (typeof updatedProfile === "string" && updatedProfile.trim()) {
+            await env.ASTER_MEMORY.put(profileKey, updatedProfile.trim().slice(0, 8000));
+          }
+        }
+      } catch (memoryError) {
+        // Keep the successful chat response even if automatic memory is unavailable.
+      }
+
       return Response.json({ reply, messages: finalMessages });
     } catch {
       return Response.json({ error: "Could not reach Groq or save your conversation. Try again shortly." }, { status: 502 });
