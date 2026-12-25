@@ -1,5 +1,11 @@
 {
   "name": "personal-agent",
   "main": "worker.js",
-  "compatibility_date": "2026-12-25"
+  "compatibility_date": "2026-12-25",
+  "kv_namespaces": [
+    {
+      "binding": "ASTER_MEMORY",
+      "id": "bcc190f3cbc54cb89dad7c1ed904274b"
+    }
+  ]
 }
