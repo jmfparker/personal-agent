@@ -32,6 +32,7 @@ jobs:
         run: |
           node --check worker.js
           node --check runtime.js
+          node --check app-builder.js
       - name: Run resilience and cache tests
         run: node --test runtime.test.js
 
