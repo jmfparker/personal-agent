@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateEmpiricalHitRate, easternDate, marketCategoryMatches, extractRecentGameLog, normalizeTeam, parseCandidateJson, parseCandidateAuditJson, findRosterPlayerId, rosterContainsPlayer, validateCandidateAgainstSchedule } from "./nba-data.js";
+import { calculateEmpiricalHitRate, easternDate, marketCategoryMatches, isSupportedSportsbook, normalizeSportsbook, extractRecentGameLog, normalizeTeam, parseCandidateJson, parseCandidateAuditJson, findRosterPlayerId, rosterContainsPlayer, validateCandidateAgainstSchedule } from "./nba-data.js";
 
 const now = Date.parse("2026-12-25T22:00:00Z");
 const schedule = [
@@ -94,4 +94,12 @@ test("matches prop category labels without confusing different markets", () => {
 test("parses structured market audit rows separately from player candidates", () => {
   assert.deepEqual(parseCandidateAuditJson('CANDIDATE_AUDIT_JSON: {"results":[{"fullName":"A","result":"FAIL"}]}'), [{fullName:"A",result:"FAIL"}]);
   assert.deepEqual(parseCandidateAuditJson("no audit"), []);
+});
+
+test("recognizes supported NBA sportsbooks without privileging FanDuel", () => {
+  for (const book of ["FanDuel", "DraftKings", "BetMGM", "Caesars", "bet365", "ESPN BET", "Fanatics Sportsbook", "Hard Rock Bet", "BetRivers"]) {
+    assert.equal(isSupportedSportsbook(book), true, book);
+  }
+  assert.equal(normalizeSportsbook("TheScore Bet"), "thescore");
+  assert.equal(isSupportedSportsbook("random odds site"), false);
 });
