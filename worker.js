@@ -213,7 +213,7 @@ async function runNbaResearch(env) {
       // browser_search. Retry that specific condition with auto rather than
       // failing the entire three-pass research job.
       if (!response.ok && /tool choice is required.*did not call a tool/i.test(String(data?.error?.message || ""))) {
-        const retryPrompt = prompt + "\\n\\nYou must use browser_search before answering. If search is unavailable, return exactly: LIVE_SEARCH_UNAVAILABLE.";
+        const retryPrompt = prompt + "\n\nYou must use browser_search before answering. If search is unavailable, return exactly: LIVE_SEARCH_UNAVAILABLE.";
         const retry = await groqRequest(env, {
           method: "POST", headers,
           body: JSON.stringify({
@@ -228,11 +228,11 @@ async function runNbaResearch(env) {
         }, { operation: "nba_research_" + label + "_retry" });
         data = await retry.json().catch(() => ({}));
         if (!retry.ok) {
-          const retryMsg = String(data?.error?.message || data?.message || "Unknown provider error").replace(/[\\r\\n]+/g, " ").slice(0, 260);
+          const retryMsg = String(data?.error?.message || data?.message || "Unknown provider error").replace(/[\r\n]+/g, " ").slice(0, 260);
           throw new Error(label + " research retry failed: Groq HTTP " + retry.status + ": " + retryMsg);
         }
       } else if (!response.ok) {
-        const msg = String(data?.error?.message || data?.message || "Unknown provider error").replace(/[\\r\\n]+/g, " ").slice(0, 260);
+        const msg = String(data?.error?.message || data?.message || "Unknown provider error").replace(/[\r\n]+/g, " ").slice(0, 260);
         throw new Error(label + " research failed: Groq HTTP " + response.status + ": " + msg);
       }
       const message = data?.choices?.[0]?.message || {};
@@ -437,7 +437,7 @@ async function runNbaResearch(env) {
       "\n\nFANDUEL MARKET ACCESS DIAGNOSTICS: " + (() => {
         const evidence = String(passes[2] || "");
         const readCount = label => Number((evidence.match(new RegExp(label + ":\\s*(\\d+)", "i")) || [])[1] || 0);
-        const checkedMatch = evidence.match(/FANDUEL_CANDIDATES_CHECKED:\\s*(\\d+)/i);
+        const checkedMatch = evidence.match(/FANDUEL_CANDIDATES_CHECKED:\s*(\d+)/i);
         const verified = readCount("FANDUEL_MARKETS_VERIFIED");
         const unverified = readCount("FANDUEL_MARKETS_UNVERIFIED");
         const checked = checkedMatch ? Number(checkedMatch[1]) : null;
