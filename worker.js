@@ -304,7 +304,7 @@ a{color:#a8d9d0!important}
 </style>
 </head>
 <body>
-<header><div class="brandwrap"><div class="brandmark">✳</div><div><div class="brand">Aster</div><div class="status" id="status">Your independent AI assistant</div></div></div><nav class="nav" aria-label="Aster tools"><button id="briefing" type="button">NBA Research</button><button id="system" type="button">System</button><button id="tasks" type="button">Tasks</button><button id="studio" type="button">App Builder</button><button id="memory" type="button">Memory</button><button id="clear" type="button">Clear chat</button></nav></header>
+<header><div class="brandwrap"><div class="brandmark">✳</div><div><div class="brand">Aster</div><div class="status" id="status">Your independent AI assistant</div></div></div><nav class="nav" aria-label="Aster tools"><button id="briefing" type="button">NBA Research</button><button id="system" type="button">System</button><button id="tasks" type="button">Tasks</button><button id="studio" type="button">App Builder</button><button id="devLab" type="button">Dev Lab</button><button id="memory" type="button">Memory</button><button id="clear" type="button">Clear chat</button></nav></header>
 <main><div id="messages"><div id="intro">I'm Aster.<br>Ready when you are. What would you like to work on?</div></div>
 <form id="form"><textarea id="input" rows="1" placeholder="Message Aster..." aria-label="Message Aster"></textarea><button id="send" type="submit">Send</button></form>
 <footer>Your conversation is saved privately so it follows you between sessions.</footer></main>
@@ -503,6 +503,7 @@ $("toggleAutoWork").addEventListener("click",async()=>{
   finally{$("toggleAutoWork").disabled=false;}
 });
 $("system").addEventListener("click",()=>{$("systemPanel").style.display="flex";loadSystem();});
+$("devLab").addEventListener("click",()=>{window.location.href="/dev";});
 $("refreshSystem").addEventListener("click",loadSystem);
 $("closeSystem").addEventListener("click",()=>$("systemPanel").style.display="none");
 $("systemPanel").addEventListener("click",e=>{if(e.target===$("systemPanel"))$("systemPanel").style.display="none";});
