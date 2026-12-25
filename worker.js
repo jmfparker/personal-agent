@@ -884,7 +884,7 @@ export default {
         const tasks = await env.ASTER_MEMORY.get("tasks:main", "json") || [];
         const task = tasks.find(item => item.id === body.id);
         if (!task) return Response.json({ error: "Task not found." }, { status: 404 });
-        if (isBehaviorChangeTask(task)) { await applyBehaviorChangeTask(env, task, tasks); return Response.json({ ok: true, tasks, report: task.lastRun }); }
+
         const profile = await env.ASTER_MEMORY.get("profile:main") || "";
         const response = await groqRequest(env, {
           method: "POST",
