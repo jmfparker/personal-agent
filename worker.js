@@ -248,7 +248,10 @@ async function enableNotifications(){
   if(!subscription)subscription=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:Uint8Array.from(atob("BIG7253_llKpxvy75c__ZJkv9G0Fm2pC1QBBancY__9Pa8MwYa3QM-DTH8ansKOArF7k7nTd-3yuK5ja4qifBJ8".replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-"BIG7253_llKpxvy75c__ZJkv9G0Fm2pC1QBBancY__9Pa8MwYa3QM-DTH8ansKOArF7k7nTd-3yuK5ja4qifBJ8".length%4)%4)),c=>c.charCodeAt(0))});
   const response=await fetch("/push/subscription",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify(subscription.toJSON())});
   const data=await response.json();if(!response.ok)throw new Error(data.error||"Could not save notification subscription.");
-  status.textContent="Notifications enabled on this iPhone.";
+  const test=await fetch("/push/test",{method:"POST",headers:{"Authorization":"Bearer "+token}});
+  const testData=await test.json().catch(()=>({}));
+  if(!test.ok)throw new Error(testData.error||"Subscription saved, but the test notification could not be sent.");
+  status.textContent="Notifications enabled. A test notification was sent.";
  }catch(error){status.textContent=error.message||"Could not enable notifications.";}
 }
 $("notifications").addEventListener("click",enableNotifications);
@@ -529,7 +532,7 @@ export default {
     if (url.pathname === "/diagnostic" && request.method === "GET") {
       return new Response(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aster password check</title><main style="font:16px system-ui;max-width:420px;margin:15vh auto;padding:24px"><h2>Aster password check</h2><p>Enter the same password you use to unlock Aster. It is checked on the server and never displayed or saved by this page.</p><form id="f"><input id="p" type="password" autocomplete="off" required style="box-sizing:border-box;width:100%;padding:12px"><button style="margin-top:12px;padding:10px">Check password</button></form><p id="result"></p></main><script>document.getElementById("f").addEventListener("submit",async e=>{e.preventDefault();const p=document.getElementById("p");const result=document.getElementById("result");const password=p.value;p.value="";result.textContent="Checking...";try{const r=await fetch("/diagnostic",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password})});const d=await r.json();if(!d.matches){result.textContent="NO MATCH: the password entered differs from the deployed secret.";return;}result.textContent="Password matches. Testing Aster's actual login request...";const h=await fetch("/history",{headers:{"Authorization":"Bearer "+password,"Cache-Control":"no-store"}});const body=await h.json().catch(()=>({}));result.textContent=h.status===200?"MATCH + LOGIN API ACCEPTED (HTTP 200). The issue is in the page's login flow.":"MATCH, BUT LOGIN API RETURNED HTTP "+h.status+": "+(body.error||"No error details.");}catch{result.textContent="Check failed. Try again.";}});</script>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
-    if (!["/chat", "/history", "/memory", "/briefing", "/tasks", "/tasks/plan", "/tasks/run", "/metrics", "/push/subscription"].includes(url.pathname)) return new Response("Not found", { status: 404 });
+    if (!["/chat", "/history", "/memory", "/briefing", "/tasks", "/tasks/plan", "/tasks/run", "/metrics", "/push/subscription", "/push/test"].includes(url.pathname)) return new Response("Not found", { status: 404 });
     if (!env.GROQ_API_KEY || !env.ASTER_ACCESS_PASSWORD || !env.ASTER_MEMORY) {
       const missing = [!env.GROQ_API_KEY && "GROQ_API_KEY", !env.ASTER_ACCESS_PASSWORD && "ASTER_ACCESS_PASSWORD", !env.ASTER_MEMORY && "ASTER_MEMORY KV binding"].filter(Boolean);
       return Response.json({ error: "Aster is not fully configured: " + missing.join(", ") + " missing." }, { status: 503 });
@@ -556,6 +559,10 @@ export default {
         return Response.json({ok:true});
       }
       return Response.json({error:"Method not allowed."},{status:405});
+    }
+    if (url.pathname === "/push/test" && request.method === "POST") {
+      await notifyAll(env,"Aster test notification","Push notifications are connected to this iPhone.","/");
+      return Response.json({ok:true});
     }
     if (url.pathname === "/metrics" && request.method === "GET") {
       try {
