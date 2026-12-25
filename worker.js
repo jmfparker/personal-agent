@@ -2,7 +2,7 @@ import { groqRequest, cachedJson, readOperationalMetrics } from "./runtime.js";
 const MODEL = "openai/gpt-oss-20b";
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 
-const VAPID_PUBLIC_KEY = "BAhEpAaX7GHw8LVp8CzX2j_6gx_31PfuA2BnQQBz0NEnedpr3jDacwQ8uSIj60A4YaoWrTv2iSnQk3PF4nTzRpI";
+const VAPID_PUBLIC_KEY = "BIG7253_llKpxvy75c__ZJkv9G0Fm2pC1QBBancY__9Pa8MwYa3QM-DTH8ansKOArF7k7nTd-3yuK5ja4qifBJ8";
 const b64u = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"");
 const unb64u = value => Uint8Array.from(atob(value.replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-value.length%4)%4)),c=>c.charCodeAt(0));
 const utf8 = value => new TextEncoder().encode(value);
@@ -245,7 +245,7 @@ async function enableNotifications(){
   const permission=await Notification.requestPermission();if(permission!=="granted")throw new Error("Notification permission was not granted.");
   const registration=await navigator.serviceWorker.register("/sw.js");
   let subscription=await registration.pushManager.getSubscription();
-  if(!subscription)subscription=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:Uint8Array.from(atob("BAhEpAaX7GHw8LVp8CzX2j_6gx_31PfuA2BnQQBz0NEnedpr3jDacwQ8uSIj60A4YaoWrTv2iSnQk3PF4nTzRpI".replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-"BAhEpAaX7GHw8LVp8CzX2j_6gx_31PfuA2BnQQBz0NEnedpr3jDacwQ8uSIj60A4YaoWrTv2iSnQk3PF4nTzRpI".length%4)%4)),c=>c.charCodeAt(0))});
+  if(!subscription)subscription=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:Uint8Array.from(atob("BIG7253_llKpxvy75c__ZJkv9G0Fm2pC1QBBancY__9Pa8MwYa3QM-DTH8ansKOArF7k7nTd-3yuK5ja4qifBJ8".replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-"BIG7253_llKpxvy75c__ZJkv9G0Fm2pC1QBBancY__9Pa8MwYa3QM-DTH8ansKOArF7k7nTd-3yuK5ja4qifBJ8".length%4)%4)),c=>c.charCodeAt(0))});
   const response=await fetch("/push/subscription",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify(subscription.toJSON())});
   const data=await response.json();if(!response.ok)throw new Error(data.error||"Could not save notification subscription.");
   status.textContent="Notifications enabled on this iPhone.";
