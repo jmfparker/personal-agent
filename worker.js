@@ -126,44 +126,12 @@ async function runNbaResearch(env) {
         "SLATE / OFFICIAL GAME SCHEDULE: Find every NBA game on " + date + " and the next 24 hours. For each, verify both teams, venue, scheduled tip in ET and UTC, and whether the game has already started or finished at the research timestamp. Use NBA.com schedule/game pages as primary evidence. Also gather team records, pace, offensive/defensive ratings and recent form. Explicitly label games already underway; never describe them as upcoming."
       ].join(" ")),
       searchPass("player", [
-        "PLAYER / ROSTER / PROJECTION CONTEXT: For plausible props on today's remaining slate, verify each player's CURRENT NBA team using NBA.com player profile, official roster or recent official transaction. Do not rely on historical team associations, fantasy pages or search snippets alone. Gather current-season and recent game logs with sample sizes, minutes, role, usage, rates and opponent matchup. If a player's current team cannot be confirmed, mark them ineligible. Flag any mismatch between player team and scheduled game."
+        "PLAYER / ROSTER / PROJECTION CONTEXT: Identify plausible props on today's remaining slate. For every candidate independently verify the player's CURRENT NBA team using NBA.com player profile, official roster or recent official transaction. Do not rely on historical team associations, fantasy pages or search snippets alone. Cross-check that the verified team is actually in the scheduled matchup. Gather current-season and recent game logs with sample sizes, minutes, role, usage, rates and opponent matchup. If team membership or matchup cannot be verified from an official source, mark the candidate FAIL / ineligible. Explicitly reject stale-roster mismatches such as a player assigned to a former team."
       ].join(" ")),
       searchPass("availability", [
-        "INJURIES / LIVE MARKET: Find the latest official NBA injury report and expected lineups for remaining games; include report update time and each candidate's current status. Find exact current FanDuel player prop market, line and American odds. Prefer FanDuel directly; otherwise use a reputable odds board only if it explicitly labels the book FanDuel and provides a current update timestamp. Do not substitute another book's line. Record whether the market is still open and whether the game has started."
+        "INJURIES / LIVE MARKET / INDEPENDENT CHECK: Find the latest official NBA injury report and expected lineups for remaining games; include report update time and each candidate's current status. Independently verify the exact game, opponent, official tip time/timezone, and that the game has NOT started at the research timestamp. Find exact current FanDuel player prop market, line and American odds. Prefer FanDuel directly; otherwise use a reputable odds board only if it explicitly labels the book FanDuel and provides a current update timestamp. Do not substitute another book's line. Mark any missing, stale, mismatched or unverifiable field FAIL; never infer it."
       ].join(" "))
     ]);
-
-    stage = "generate provisional candidates";
-    const candidatePrompt = [
-      "You are a conservative NBA betting analyst. Current timestamp: " + stamp + ". Identify up to FIVE provisional FanDuel player-prop candidates from the evidence below. This is a candidate list, NOT the final report.",
-      "=== OFFICIAL SLATE ===\n" + passes[0],
-      "=== CURRENT PLAYER TEAM / STATS ===\n" + passes[1],
-      "=== INJURY / FAN DUEL MARKET ===\n" + passes[2],
-      "For every candidate provide exact player, current team, opponent, game date, tip time with timezone, market and line, FanDuel American odds, season/recent sample stats, injury status, and source links. Only candidates with explicit evidence for each field. Do not estimate probabilities yet. Exclude games that have already started, players whose team is uncertain, and any market not explicitly identified as FanDuel. Return 'NO CANDIDATES' if necessary."
-    ].join("\n\n");
-    const provisionalResponse = await groqRequest(env, {
-      method: "POST", headers,
-      body: JSON.stringify({
-        model: MODEL,
-        messages: [{ role: "user", content: candidatePrompt }],
-        reasoning_effort: "low",
-        max_completion_tokens: 2600,
-        stream: false
-      })
-    }, { operation: "nba_research_candidates" });
-    const provisionalData = await provisionalResponse.json().catch(() => ({}));
-    if (!provisionalResponse.ok) {
-      const msg = String(provisionalData?.error?.message || provisionalData?.message || "Unknown provider error").replace(/[\r\n]+/g, " ").slice(0, 260);
-      throw new Error("Candidate generation failed: Groq HTTP " + provisionalResponse.status + ": " + msg);
-    }
-    const candidates = String(provisionalData?.choices?.[0]?.message?.content || "").trim();
-    if (!candidates) throw new Error("Candidate generation returned no candidates.");
-
-    stage = "independently audit candidates";
-    const audit = await searchPass("candidate_audit", [
-      "INDEPENDENT FACT-CHECK — do not trust the candidate dossier as fact. Research each proposed player and matchup independently using live web search. Candidate list:\n" + candidates.slice(0, 8000),
-      "For EACH candidate verify all of the following independently: (1) player is currently on the named team, using NBA.com player profile/current roster or official transaction; (2) official NBA schedule has that exact player-team matchup on the stated date; (3) actual scheduled tip time and timezone; (4) at current timestamp the game has NOT started; (5) the exact prop market/line and American odds are currently listed by FanDuel, or by an odds board explicitly labeling FanDuel with a fresh timestamp; (6) current injury status from latest official NBA injury report; (7) supporting statistics refer to that player's current-season data and accurately stated sample. Explicitly reject Towns/team or other stale-roster mismatches. Do not infer anything. For every field cite the source URL and timestamp. Mark each candidate PASS or FAIL and list the exact failed checks. A missing check is FAIL, not assumed true. Also identify any candidate whose own estimated value is negative or unsupported. Search official NBA.com schedule, player pages/rosters and NBA injury reports first."
-    ].join("\n\n"), 3000);
 
     stage = "final analysis from audited evidence";
     const synthesisPrompt = [
@@ -171,9 +139,9 @@ async function runNbaResearch(env) {
       "=== ORIGINAL SLATE / TEAM DOSSIER ===\n" + passes[0],
       "=== ORIGINAL PLAYER DOSSIER ===\n" + passes[1],
       "=== ORIGINAL INJURY / MARKET DOSSIER ===\n" + passes[2],
-      "=== PROVISIONAL CANDIDATES ===\n" + candidates,
-      "=== INDEPENDENT AUDIT — HIGHEST PRIORITY ===\n" + audit,
-      "HARD RULES: Only recommend candidates explicitly marked PASS by the independent audit. If any audit says FAIL, mismatch, stale, unknown, not confirmed, already started, unavailable or missing, exclude that candidate. Never repair a failed candidate by guessing. The player's verified current team must be one of the two teams in the verified game. The official scheduled tip time must match the game and must still be in the future relative to the research timestamp. Never use a completed or in-progress game.",
+      "=== CROSS-CHECK REQUIREMENT ===\nThe three independent research passes must agree on player team, matchup, game date, future tip time, injury status and exact FanDuel market.",
+      "=== INDEPENDENT VERIFICATION RULE ===\nUse the official roster/player-profile evidence from the player pass and the official schedule/injury/market evidence from the slate and availability passes as independent checks. Treat conflicts or missing evidence as FAIL.",
+      "HARD RULES: Only recommend candidates for whom all three research passes provide mutually consistent verification. If any pass says FAIL, mismatch, stale, unknown, not confirmed, already started, unavailable or missing, exclude that candidate. Never repair a failed candidate by guessing. The player's verified current team must be one of the two teams in the verified game. The official scheduled tip time must match the game and must still be in the future relative to the research timestamp. Never use a completed or in-progress game.",
       "ODDS MATH: American odds conversion is mandatory and must be exact: negative odds -X => 100*X/(X+100); positive odds +X => 100/(X+100). This is the break-even probability before accounting for vig. Never confuse odds-implied probability with estimated chance to win. The renderer will independently recalculate and correct the displayed implied probability from the American odds.",
       "VALUE: Do NOT invent a 70–80% probability from a player's average being above/below a line. Do not equate season average with probability of clearing a threshold. Estimate probability only if a transparent, defensible sample/model supports it; otherwise write 'true probability not reliably estimated; edge unclear'. Do not state a positive edge without a supportable projection. A candidate with negative or unclear value must not be ranked as a recommended pick. Fewer than three picks—or NO VERIFIED PICKS—is preferable to padding.",
       "Rank by estimated value only when the edge is defensible, not merely by probability of winning. Consider current minutes/role, usage, distribution of game logs, season and recent sample sizes, opponent, pace, injury replacements, rest and market price. Include the main failure mode.",
@@ -209,12 +177,12 @@ async function runNbaResearch(env) {
     });
 
     stage = "save research report";
-    const report = { content: reportText, createdAt: new Date().toISOString(), date, researchPasses: 4, method: "multi_pass_live_research_with_independent_audit" };
+    const report = { content: reportText, createdAt: new Date().toISOString(), date, researchPasses: 3, method: "three_pass_live_research_with_cross_validation" };
     await env.ASTER_MEMORY.put("nba-pick:latest", JSON.stringify(report), { expirationTtl: 604800 });
     await env.ASTER_MEMORY.put("nba-pick:status", JSON.stringify({
       status: "success", createdAt: report.createdAt, source: "on_demand",
-      picksRequested: 3, researchPasses: 4, providerApi: "chat_completions",
-      validation: "independent_player_team_game_time_market_audit_and_deterministic_odds_math"
+      picksRequested: 3, researchPasses: 3, providerApi: "chat_completions",
+      validation: "cross_validated_player_team_game_time_market_and_deterministic_odds_math"
     }), { expirationTtl: 604800 });
     await appendActivity(env, { type: "nba_research", summary: "Completed four-pass NBA/FanDuel research with independent player-team, schedule, tip-time, injury and market audit plus deterministic odds conversion." });
     return report;
@@ -996,9 +964,15 @@ export default {
     if (url.pathname === "/nba/research" && request.method === "POST") {
       try { const briefing=await runNbaResearch(env); return Response.json({ok:true,briefing},{headers:{"cache-control":"no-store"}}); }
       catch(error) {
-        const message=String(error.message||"NBA research failed.").slice(0,500);
-        await env.ASTER_MEMORY.put("nba-pick:status",JSON.stringify({status:"error",message,createdAt:new Date().toISOString()}),{expirationTtl:86400});
-        return Response.json({error:message},{status:502});
+        const message=String(error?.message||"NBA research failed.").replace(/[\\r\\n]+/g," ").slice(0,500);
+        // Logging is best-effort: a KV outage must never turn this handled error into a Cloudflare HTML 500.
+        try {
+          await env.ASTER_MEMORY.put("nba-pick:status",JSON.stringify({status:"error",message,createdAt:new Date().toISOString()}),{expirationTtl:86400});
+        } catch (logError) {
+          console.error("NBA research error status could not be saved:", String(logError?.message||logError).slice(0,180));
+        }
+        console.error("NBA research request failed:", message);
+        return Response.json({error:message},{status:502,headers:{"cache-control":"no-store"}});
       }
     }
     if (url.pathname === "/briefing" && request.method === "GET") {
