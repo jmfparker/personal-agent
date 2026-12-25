@@ -66,9 +66,9 @@ test("records and skips a provider reset longer than the safe wait window", asyn
   });
   assert.equal(result.status, 429);
   assert.equal(calls, 1);
-  const events = await env.ASTER_MEMORY.get("ops:events:" + new Date().toISOString().slice(0, 10), "json");
-  assert.equal(events.at(-1).retryReason, "retry_after_too_long");
-  assert.equal(events.at(-1).retryAfterMs, 120000);
+  const metrics = await env.ASTER_MEMORY.get("ops:metrics:" + new Date().toISOString().slice(0, 10), "json");
+  assert.equal(metrics.retrySkipped, 1);
+  assert.equal(metrics.requests, 1);
 });
 
 test("retries transient server errors but not permanent client errors", async () => {
