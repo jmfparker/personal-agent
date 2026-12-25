@@ -2,68 +2,6 @@ import { groqRequest, cachedJson, readOperationalMetrics } from "./runtime.js";
 const MODEL = "openai/gpt-oss-20b";
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 
-const VAPID_PUBLIC_KEY = "BIG7253_llKpxvy75c__ZJkv9G0Fm2pC1QBBancY__9Pa8MwYa3QM-DTH8ansKOArF7k7nTd-3yuK5ja4qifBJ8";
-const b64u = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"");
-const unb64u = value => Uint8Array.from(atob(value.replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-value.length%4)%4)),c=>c.charCodeAt(0));
-const utf8 = value => new TextEncoder().encode(value);
-async function hmac(key,data){const k=await crypto.subtle.importKey("raw",key,{name:"HMAC",hash:"SHA-256"},false,["sign"]);return new Uint8Array(await crypto.subtle.sign("HMAC",k,data));}
-async function hkdfExpand(prk,info,length){let out=new Uint8Array(0),prev=new Uint8Array(0),counter=1;while(out.length<length){prev=await hmac(prk,new Uint8Array([...prev,...info,counter++]));out=new Uint8Array([...out,...prev]);}return out.slice(0,length);}
-async function sendWebPush(subscription, payload, env){
- if(!env.VAPID_PRIVATE_KEY) throw new Error("VAPID_PRIVATE_KEY is not configured");
- const endpoint=new URL(subscription.endpoint);
- const audience=endpoint.origin;
- const now=Math.floor(Date.now()/1000);
- const jwtHead=b64u(utf8(JSON.stringify({typ:"JWT",alg:"ES256"})));
- const jwtBody=b64u(utf8(JSON.stringify({aud:audience,exp:now+43200,sub:"mailto:aster-notifications@personal-agent.invalid"})));
- const unsigned=jwtHead+"."+jwtBody;
- const publicBytes=unb64u(VAPID_PUBLIC_KEY);
- const privateBytes=unb64u(env.VAPID_PRIVATE_KEY.trim());
- if(publicBytes.length!==65||privateBytes.length!==32) throw new Error("Invalid VAPID key configuration");
- const jwk={kty:"EC",crv:"P-256",x:b64u(publicBytes.slice(1,33)),y:b64u(publicBytes.slice(33,65)),d:b64u(privateBytes),ext:true,key_ops:["sign"]};
- const signingKey=await crypto.subtle.importKey("jwk",jwk,{name:"ECDSA",namedCurve:"P-256"},false,["sign"]);
- const signature=await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},signingKey,utf8(unsigned));
- const uaPublic=unb64u(subscription.keys.p256dh), authSecret=unb64u(subscription.keys.auth);
- const uaKey=await crypto.subtle.importKey("raw",uaPublic,{name:"ECDH",namedCurve:"P-256"},false,[]);
- const ephemeral=await crypto.subtle.generateKey({name:"ECDH",namedCurve:"P-256"},true,["deriveBits"]);
- const serverPublic=new Uint8Array(await crypto.subtle.exportKey("raw",ephemeral.publicKey));
- const shared=new Uint8Array(await crypto.subtle.deriveBits({name:"ECDH",public:uaKey},ephemeral.privateKey,256));
- const authPrk=await hmac(authSecret,shared);
- const keyInfo=utf8("WebPush: info" + String.fromCharCode(0));
- const ikm=await hkdfExpand(authPrk,new Uint8Array([...keyInfo,...uaPublic,...serverPublic]),32);
- const salt=crypto.getRandomValues(new Uint8Array(16));
- const prk=await hmac(salt,ikm);
- const cek=await hkdfExpand(prk,utf8("Content-Encoding: aes128gcm" + String.fromCharCode(0)),16);
- const nonce=await hkdfExpand(prk,utf8("Content-Encoding: nonce" + String.fromCharCode(0)),12);
- const plain=new Uint8Array([...utf8(JSON.stringify(payload)),2]);
- const aes=await crypto.subtle.importKey("raw",cek,{name:"AES-GCM"},false,["encrypt"]);
- const encrypted=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce},aes,plain));
- const header=new Uint8Array(16+4+1+serverPublic.length);
- header.set(salt,0);new DataView(header.buffer).setUint32(16,4096);header[20]=serverPublic.length;header.set(serverPublic,21);
- const body=new Uint8Array([...header,...encrypted]);
- return fetch(subscription.endpoint,{method:"POST",headers:{"Authorization":"vapid t="+unsigned+"."+b64u(signature)+", k="+VAPID_PUBLIC_KEY,"Content-Encoding":"aes128gcm","Content-Type":"application/octet-stream","TTL":"86400","Urgency":"normal"},body});
-}
-async function notifyAll(env,title,body,url="/"){
-  if(!env.ASTER_MEMORY)return {attempted:0,accepted:0,failed:0,errors:["ASTER_MEMORY is not configured"]};
-  if(!env.VAPID_PRIVATE_KEY)return {attempted:0,accepted:0,failed:0,errors:["VAPID_PRIVATE_KEY is not configured"]};
-  const subscriptions=await env.ASTER_MEMORY.get("push:subscriptions","json")||[];
-  if(!Array.isArray(subscriptions)||!subscriptions.length)return {attempted:0,accepted:0,failed:0,errors:["No saved push subscriptions"]};
-  const remaining=[];let accepted=0,failed=0;const errors=[];
-  for(const sub of subscriptions){
-   try{
-    const response=await sendWebPush(sub,{title,body,url},env);
-    if(response.ok){accepted++;remaining.push(sub);}
-    else{failed++;const detail="Push service returned HTTP "+response.status;if(errors.length<3)errors.push(detail);if(response.status!==404&&response.status!==410)remaining.push(sub);}
-   }catch(error){failed++;const detail=String(error).slice(0,160);if(errors.length<3)errors.push(detail);console.log(JSON.stringify({event:"push_delivery_error",message:detail}));remaining.push(sub);}
-  }
-  await env.ASTER_MEMORY.put("push:subscriptions",JSON.stringify(remaining));
-  return {attempted:subscriptions.length,accepted,failed,errors};
-}
-const SERVICE_WORKER = `self.addEventListener("push",event=>{let data={};try{data=event.data?event.data.json():{}}catch{};event.waitUntil(self.registration.showNotification(data.title||"Aster update",{body:data.body||"Aster has an update.",icon:"/icon-192.png",badge:"/icon-192.png",data:{url:data.url||"/"},tag:data.tag||"aster-update"}));});
-self.addEventListener("notificationclick",event=>{event.notification.close();const target=new URL(event.notification.data&&event.notification.data.url||"/",self.location.origin).href;event.waitUntil(clients.matchAll({type:"window",includeUncontrolled:true}).then(list=>{for(const client of list){if(client.url===target&&"focus" in client)return client.focus();}return clients.openWindow(target);}));});
-`;
-
-
-
 async function searchPublicWeb(query) {
   try {
     const endpoint = "https://lite.duckduckgo.com/lite/?q=" + encodeURIComponent(query);
@@ -216,7 +154,7 @@ footer{font-size:11px;color:#777e89;text-align:center;padding:0 8px 8px}
 </style>
 </head>
 <body>
-<header><div><div class="brand">Aster</div><div class="status" id="status">Your independent AI assistant</div></div><div style="display:flex;gap:8px"><button id="briefing" type="button">Daily NBA pick</button><button id="notifications" type="button">Notifications</button><button id="tasks" type="button">Tasks</button><button id="memory" type="button">Memory</button><button id="clear" type="button">Clear chat</button></div></header>
+<header><div><div class="brand">Aster</div><div class="status" id="status">Your independent AI assistant</div></div><div style="display:flex;gap:8px"><button id="briefing" type="button">Daily NBA pick</button><button id="tasks" type="button">Tasks</button><button id="memory" type="button">Memory</button><button id="clear" type="button">Clear chat</button></div></header>
 <main><div id="messages"><div id="intro">I'm Aster.<br>What would you like to work on?</div></div>
 <form id="form"><textarea id="input" rows="1" placeholder="Message Aster..." aria-label="Message Aster"></textarea><button id="send" type="submit">Send</button></form>
 <footer>Your conversation is saved privately so it follows you between sessions.</footer></main>
@@ -242,26 +180,6 @@ footer{font-size:11px;color:#777e89;text-align:center;padding:0 8px 8px}
 const $=id=>document.getElementById(id);
 let token=sessionStorage.getItem("aster_access")||"";
 let history=[];
-
-async function enableNotifications(){
- const status=$("status");status.textContent="Setting up notifications...";
- try{
-  if(!("serviceWorker" in navigator)||!("PushManager" in window)||!("Notification" in window))throw new Error("This browser does not support web push. Open Aster from its Home Screen icon.");
-  const permission=await Notification.requestPermission();if(permission!=="granted")throw new Error("Notification permission was not granted.");
-  const registration=await navigator.serviceWorker.register("/sw.js");
-  const previous=await registration.pushManager.getSubscription();
-  if(previous)await previous.unsubscribe();
-  const applicationServerKey=Uint8Array.from(atob("BIG7253_llKpxvy75c__ZJkv9G0Fm2pC1QBBancY__9Pa8MwYa3QM-DTH8ansKOArF7k7nTd-3yuK5ja4qifBJ8".replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-"BIG7253_llKpxvy75c__ZJkv9G0Fm2pC1QBBancY__9Pa8MwYa3QM-DTH8ansKOArF7k7nTd-3yuK5ja4qifBJ8".length%4)%4)),c=>c.charCodeAt(0));
-  const subscription=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey});
-  const response=await fetch("/push/subscription",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify(subscription.toJSON())});
-  const data=await response.json();if(!response.ok)throw new Error(data.error||"Could not save notification subscription.");
-  const test=await fetch("/push/test",{method:"POST",headers:{"Authorization":"Bearer "+token}});
-  const testData=await test.json().catch(()=>({}));
-  if(!test.ok)throw new Error("Subscription saved, but push failed: "+(testData.errors||[testData.error||"unknown error"]).join("; "));
-  status.textContent="Notifications enabled. A test notification was sent.";
- }catch(error){status.textContent=error.message||"Could not enable notifications.";}
-}
-$("notifications").addEventListener("click",enableNotifications);
 
 function save(){localStorage.setItem("aster_chat",JSON.stringify(history.slice(-40)));}
 function showLoginError(message){
@@ -449,7 +367,6 @@ export default {
           const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
           if (typeof content === "string" && content.trim()) {
             await env.ASTER_MEMORY.put("nba-pick:latest", JSON.stringify({ content: content.trim(), createdAt: new Date().toISOString() }));
-            await notifyAll(env,"Aster daily NBA pick",content.trim().slice(0,180),"/");
             await env.ASTER_MEMORY.put("briefing:status", JSON.stringify({ status: "success", createdAt: new Date().toISOString() }));
           }
         } catch (error) {
@@ -485,7 +402,6 @@ export default {
           });
           if (!response.ok) {
             await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "error", taskId: task.id, taskText: task.text, message: "Scheduled task work could not complete (HTTP " + response.status + ").", createdAt: new Date().toISOString() }));
-            await notifyAll(env,"Aster task needs attention","Could not complete the latest work pass: "+task.text.slice(0,100),"/");
           } else {
             const data = await response.json();
             const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
@@ -500,7 +416,6 @@ export default {
                 await env.ASTER_MEMORY.put("tasks:main", JSON.stringify(current));
               }
               await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "success", taskId: task.id, taskText: task.text, createdAt: new Date().toISOString() }));
-              await notifyAll(env,"Aster task update","Finished a work pass: "+task.text.slice(0,120),"/");
             } else {
               await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "error", taskId: task.id, taskText: task.text, message: "Scheduled worker returned no usable report.", createdAt: new Date().toISOString() }));
             }
@@ -515,8 +430,6 @@ export default {
   },
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (request.method === "GET" && url.pathname === "/sw.js") return new Response(SERVICE_WORKER,{headers:{"content-type":"application/javascript; charset=utf-8","cache-control":"no-cache","service-worker-allowed":"/"}});
-    if (request.method === "GET" && url.pathname === "/push/vapid-public") return Response.json({publicKey:VAPID_PUBLIC_KEY},{headers:{"cache-control":"no-store"}});
     if (request.method === "GET" && url.pathname === "/") {
       return new Response(PAGE, { headers: {
         "content-type": "text/html; charset=utf-8",
@@ -539,7 +452,7 @@ export default {
     if (url.pathname === "/diagnostic" && request.method === "GET") {
       return new Response(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aster password check</title><main style="font:16px system-ui;max-width:420px;margin:15vh auto;padding:24px"><h2>Aster password check</h2><p>Enter the same password you use to unlock Aster. It is checked on the server and never displayed or saved by this page.</p><form id="f"><input id="p" type="password" autocomplete="off" required style="box-sizing:border-box;width:100%;padding:12px"><button style="margin-top:12px;padding:10px">Check password</button></form><p id="result"></p></main><script>document.getElementById("f").addEventListener("submit",async e=>{e.preventDefault();const p=document.getElementById("p");const result=document.getElementById("result");const password=p.value;p.value="";result.textContent="Checking...";try{const r=await fetch("/diagnostic",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password})});const d=await r.json();if(!d.matches){result.textContent="NO MATCH: the password entered differs from the deployed secret.";return;}result.textContent="Password matches. Testing Aster's actual login request...";const h=await fetch("/history",{headers:{"Authorization":"Bearer "+password,"Cache-Control":"no-store"}});const body=await h.json().catch(()=>({}));result.textContent=h.status===200?"MATCH + LOGIN API ACCEPTED (HTTP 200). The issue is in the page's login flow.":"MATCH, BUT LOGIN API RETURNED HTTP "+h.status+": "+(body.error||"No error details.");}catch{result.textContent="Check failed. Try again.";}});</script>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
-    if (!["/chat", "/history", "/memory", "/briefing", "/tasks", "/tasks/plan", "/tasks/run", "/metrics", "/push/subscription", "/push/test"].includes(url.pathname)) return new Response("Not found", { status: 404 });
+    if (!["/chat", "/history", "/memory", "/briefing", "/tasks", "/tasks/plan", "/tasks/run", "/metrics"].includes(url.pathname)) return new Response("Not found", { status: 404 });
     if (!env.GROQ_API_KEY || !env.ASTER_ACCESS_PASSWORD || !env.ASTER_MEMORY) {
       const missing = [!env.GROQ_API_KEY && "GROQ_API_KEY", !env.ASTER_ACCESS_PASSWORD && "ASTER_ACCESS_PASSWORD", !env.ASTER_MEMORY && "ASTER_MEMORY KV binding"].filter(Boolean);
       return Response.json({ error: "Aster is not fully configured: " + missing.join(", ") + " missing." }, { status: 503 });
@@ -549,27 +462,6 @@ export default {
     const expectedPassword = env.ASTER_ACCESS_PASSWORD.trim();
     if (supplied.length !== expectedPassword.length || supplied !== expectedPassword) {
       return Response.json({ error: "Access password not accepted." }, { status: 401 });
-    }
-    if (url.pathname === "/push/subscription") {
-      if (request.method === "POST") {
-        let sub;try{sub=await request.json();}catch{return Response.json({error:"Invalid subscription."},{status:400});}
-        if(typeof sub.endpoint!=="string"||!sub.endpoint.startsWith("https://")||!sub.keys||typeof sub.keys.p256dh!=="string"||typeof sub.keys.auth!=="string")return Response.json({error:"Invalid push subscription."},{status:400});
-        const list=await env.ASTER_MEMORY.get("push:subscriptions","json")||[];
-        const next=[...list.filter(item=>item.endpoint!==sub.endpoint),{endpoint:sub.endpoint,keys:sub.keys}].slice(-10);
-        await env.ASTER_MEMORY.put("push:subscriptions",JSON.stringify(next));
-        return Response.json({ok:true,subscriptions:next.length});
-      }
-      if (request.method === "DELETE") {
-        const body=await request.json().catch(()=>({}));
-        const list=await env.ASTER_MEMORY.get("push:subscriptions","json")||[];
-        await env.ASTER_MEMORY.put("push:subscriptions",JSON.stringify(list.filter(item=>item.endpoint!==body.endpoint)));
-        return Response.json({ok:true});
-      }
-      return Response.json({error:"Method not allowed."},{status:405});
-    }
-    if (url.pathname === "/push/test" && request.method === "POST") {
-      const result=await notifyAll(env,"Aster test notification","Push notifications are connected to this iPhone.","/");
-      return Response.json({ok:result.accepted>0,...result},{status:result.accepted>0?200:502});
     }
     if (url.pathname === "/metrics" && request.method === "GET") {
       try {
@@ -630,7 +522,6 @@ export default {
         task.lastRunAt = new Date().toISOString();
         task.status = "awaiting_review";
         await env.ASTER_MEMORY.put("tasks:main", JSON.stringify(tasks));
-        await notifyAll(env,"Aster finished task","A work report is ready for: "+task.text.slice(0,120),"/");
         return Response.json({ ok: true, tasks, report: task.lastRun });
       } catch {
         return Response.json({ error: "Aster's task run failed. The saved task and its steps were left unchanged." }, { status: 500 });
