@@ -338,9 +338,17 @@ draw();
 export default {
   async scheduled(controller, env, ctx) {
     ctx.waitUntil((async () => {
-      if (!env.GROQ_API_KEY || !env.ASTER_MEMORY) return;
-      // Keep the daily briefing once per day; task checks run on every six-hour trigger.
-      if (new Date(controller.scheduledTime).getUTCHours() === 15) {
+      if (!env.ASTER_MEMORY) return;
+      const scheduledAt = new Date(controller.scheduledTime);
+      // A lightweight KV-only heartbeat checks the queue every minute.
+      // AI work is restricted to four six-hour UTC windows to conserve Groq quota.
+      const tasks = await env.ASTER_MEMORY.get("tasks:main", "json") || [];
+      const pendingAutoTasks = tasks.filter(task => task.autoRun === true && !task.done && Array.isArray(task.steps) && task.steps.some(step => !step.done));
+      console.log(JSON.stringify({ event: "aster_heartbeat", scheduledAt: scheduledAt.toISOString(), pendingAutoTasks: pendingAutoTasks.length }));
+      const isHeavyRun = scheduledAt.getUTCMinutes() === 0 && [3, 9, 15, 21].includes(scheduledAt.getUTCHours());
+      if (!isHeavyRun || !env.GROQ_API_KEY) return;
+      // Keep the daily briefing once per day; task checks run every six hours.
+      if (scheduledAt.getUTCHours() === 15) {
         const messages = [
           { role: "system", content: "You are Aster, an independent research assistant. Prepare a concise daily briefing of the three most significant AI developments reported in the last 24 hours. Use web search. Prioritize primary sources and reputable original reporting. For each item provide a headline, 2-3 sentence factual summary, publication date, and a direct clickable Markdown link to the original article or announcement. Never invent facts, dates, or URLs. If there are fewer than three well-supported stories, include fewer. Clearly state when a detail cannot be verified. Keep the entire briefing under 700 words." },
           { role: "user", content: "Research today's most significant AI news and produce the daily briefing. Today's date: " + new Date().toISOString().slice(0,10) }
@@ -370,7 +378,6 @@ export default {
 
       // Process one explicitly opted-in task per scheduled run to control cost and execution time.
       try {
-        const tasks = await env.ASTER_MEMORY.get("tasks:main", "json") || [];
         const eligible = tasks.filter(task => task.autoRun === true && !task.done && Array.isArray(task.steps) && task.steps.some(step => !step.done));
         eligible.sort((a,b) => String(a.lastAutoRunAt || a.createdAt || "").localeCompare(String(b.lastAutoRunAt || b.createdAt || "")));
         const task = eligible[0];
