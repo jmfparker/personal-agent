@@ -1,6 +1,20 @@
 import { groqRequest, cachedJson, readOperationalMetrics } from "./runtime.js";
 const MODEL = "openai/gpt-oss-20b";
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
+const DEFAULT_AGENT_SETTINGS = { autoWorkEnabled: true, maxRunsPerHour: 8, maxRunsPerDay: 60, dailyTokenBudget: 40000, cooldownUntil: null };
+async function readAgentSettings(env) {
+  const saved = await env.ASTER_MEMORY.get("ops:settings", "json") || {};
+  return { ...DEFAULT_AGENT_SETTINGS, ...saved };
+}
+async function appendActivity(env, event) {
+  try {
+    const key = "ops:activity";
+    const items = await env.ASTER_MEMORY.get(key, "json") || [];
+    items.push({ id: crypto.randomUUID(), at: new Date().toISOString(), ...event });
+    await env.ASTER_MEMORY.put(key, JSON.stringify(items.slice(-150)), { expirationTtl: 60 * 60 * 24 * 30 });
+  } catch {}
+}
+
 
 async function searchPublicWeb(query) {
   try {
@@ -226,8 +240,10 @@ a{color:#a8d9d0!important}
 <div class="memoryActions"><span></span><div class="right"><button id="closeTasks" type="button">Close</button></div></div></div></div>
 <div id="systemPanel" role="dialog" aria-modal="true" aria-labelledby="systemTitle" style="display:none;position:fixed;inset:0;z-index:20;background:#000b;align-items:center;justify-content:center;padding:18px">
 <div class="memorybox"><h2 id="systemTitle">Aster system health</h2><p>Live service checks, usage controls, scheduled activity, and the latest daily performance report.</p>
-<pre id="systemText" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:62vh;overflow:auto;background:#15171c;border:1px solid #41444d;border-radius:12px;padding:13px;font:13px/1.5 ui-monospace,monospace">Loading Aster status...</pre>
-<div class="memoryActions"><button id="refreshSystem" type="button">Refresh</button><div class="right"><button id="closeSystem" type="button">Close</button></div></div></div></div>
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0"><button id="toggleAutoWork" type="button">Pause auto-work</button><button id="refreshSystem" type="button">Refresh</button></div>
+<pre id="systemText" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto;background:#15171c;border:1px solid #41444d;border-radius:12px;padding:13px;font:13px/1.5 ui-monospace,monospace">Loading Aster status...</pre>
+<h3 style="margin:14px 0 6px">Recent activity</h3><pre id="activityText" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:24vh;overflow:auto;background:#15171c;border:1px solid #41444d;border-radius:12px;padding:13px;font:12px/1.5 ui-monospace,monospace">Loading activity...</pre>
+<div class="memoryActions"><span></span><div class="right"><button id="closeSystem" type="button">Close</button></div></div></div></div>
 <div id="login"><div class="loginbox"><h1>Talk to Aster</h1><div id="loginStatus" role="status" aria-live="polite" style="display:block;margin:12px 0;padding:12px;border:1px solid #596273;border-radius:8px;color:#fff;background:#252a33">Login page loaded. Waiting for password.</div><p>Enter your private access password to open your chat.</p><form id="loginform"><input id="password" type="password" autocomplete="current-password" placeholder="Access password" required><button type="submit">Unlock Aster</button></form><div id="error"></div><p class="hint">Your password is kept only for this browser session.</p></div></div>
 <script>
 (function(){
@@ -352,17 +368,31 @@ $("tasksPanel").addEventListener("click",e=>{if(e.target===$("tasksPanel"))$("ta
 $("taskForm").addEventListener("submit",async e=>{e.preventDefault();const value=$("taskInput").value.trim();if(!value)return;$("taskInput").value="";try{await addTask(value);}catch(err){$("taskStatus").textContent=err.message;}});
 async function openMemory(){try{$("memoryStatus").textContent="Loading memory...";const r=await fetch("/memory",{headers:{"Authorization":"Bearer "+token}});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load memory.");$("memoryText").value=d.memory||"";$("memoryStatus").textContent=d.memory?"Loaded. Edit any detail you want to change or remove.":"No long-term memory saved yet.";$("memoryPanel").style.display="flex";$("memoryText").focus();}catch(e){$("status").textContent=e.message;}}
 async function saveMemory(){try{$("saveMemory").disabled=true;$("memoryStatus").textContent="Saving...";const r=await fetch("/memory",{method:"PUT",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({memory:$("memoryText").value})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not save memory.");$("memoryText").value=d.memory||"";$("memoryStatus").textContent="Saved successfully.";$("status").textContent="Long-term memory updated";}catch(e){$("memoryStatus").textContent=e.message;}finally{$("saveMemory").disabled=false;}}
+let agentSettings={autoWorkEnabled:true};
 async function loadSystem(){
-  $("systemText").textContent="Checking health and loading the latest report...";
+  $("systemText").textContent="Checking health, settings, and recent results...";
   try{
     const headers={"Authorization":"Bearer "+token};
-    const [hr,rr]=await Promise.all([fetch("/health",{headers,cache:"no-store"}),fetch("/report",{headers,cache:"no-store"})]);
-    const health=await hr.json();const report=await rr.json();
+    const [hr,rr,sr,ar]=await Promise.all([fetch("/health",{headers,cache:"no-store"}),fetch("/report",{headers,cache:"no-store"}),fetch("/settings",{headers,cache:"no-store"}),fetch("/activity",{headers,cache:"no-store"})]);
+    const [health,report,settings,activity]=await Promise.all([hr.json(),rr.json(),sr.json(),ar.json()]);
     if(!hr.ok)throw new Error(health.error||"Health check failed.");
-    if(!rr.ok)throw new Error(report.error||"Report could not be loaded.");
-    $("systemText").textContent=JSON.stringify({health,latestDailyReport:report.report||"No daily report has been generated yet."},null,2);
+    if(!rr.ok||!sr.ok||!ar.ok)throw new Error("A system panel section could not be loaded.");
+    agentSettings=settings.settings||agentSettings;
+    $("toggleAutoWork").textContent=agentSettings.autoWorkEnabled?"Pause auto-work":"Resume auto-work";
+    $("activityText").textContent=(activity.activity||[]).length?(activity.activity||[]).map(x=>new Date(x.at).toLocaleString()+" · "+x.type+" · "+x.summary).join("\n"):"No recorded activity yet.";
+    $("systemText").textContent=JSON.stringify({health,autoWorkSettings:agentSettings,latestDailyReport:report.report||"No daily report has been generated yet."},null,2);
   }catch(e){$("systemText").textContent="System check failed: "+e.message;}
 }
+$("toggleAutoWork").addEventListener("click",async()=>{
+  const next=!agentSettings.autoWorkEnabled;
+  $("toggleAutoWork").disabled=true;
+  try{
+    const r=await fetch("/settings",{method:"PUT",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({autoWorkEnabled:next})});
+    const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not change auto-work.");
+    agentSettings=d.settings;await loadSystem();
+  }catch(e){$("systemText").textContent=e.message;}
+  finally{$("toggleAutoWork").disabled=false;}
+});
 $("system").addEventListener("click",()=>{$("systemPanel").style.display="flex";loadSystem();});
 $("refreshSystem").addEventListener("click",loadSystem);
 $("closeSystem").addEventListener("click",()=>$("systemPanel").style.display="none");
@@ -452,12 +482,33 @@ export default {
   
       }
 
+      // Cost controls: pause switch, rolling cooldown, per-hour/day run ceilings, and a daily token budget.
+      const agentSettings = await readAgentSettings(env);
+      const utcDay = scheduledAt.toISOString().slice(0,10);
+      const hourKey = "ops:auto-runs:hour:" + scheduledAt.toISOString().slice(0,13);
+      const dayKey = "ops:auto-runs:day:" + utcDay;
+      const hourRuns = Number(await env.ASTER_MEMORY.get(hourKey) || "0");
+      const dayRuns = Number(await env.ASTER_MEMORY.get(dayKey) || "0");
+      const dailyUsage = await env.ASTER_MEMORY.get("ops:metrics:" + utcDay, "json") || {};
+      const coolingDown = agentSettings.cooldownUntil && Date.parse(agentSettings.cooldownUntil) > scheduledAt.getTime();
+      const pauseReason = !agentSettings.autoWorkEnabled ? "paused_by_user" :
+        coolingDown ? "provider_cooldown" :
+        hourRuns >= agentSettings.maxRunsPerHour ? "hourly_run_limit" :
+        dayRuns >= agentSettings.maxRunsPerDay ? "daily_run_limit" :
+        (dailyUsage.totalTokens || 0) >= agentSettings.dailyTokenBudget ? "daily_token_budget" : null;
+      if (pauseReason) {
+        await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "paused", reason: pauseReason, message: "Automatic work is paused by a safety control: " + pauseReason + ".", createdAt: new Date().toISOString() }));
+        await appendActivity(env, { type: "safety", summary: "Auto-work skipped: " + pauseReason + "." });
+      } else {
       // Process one explicitly opted-in task per scheduled run to control cost and execution time.
       try {
         const eligible = tasks.filter(task => task.autoRun === true && !task.done && Array.isArray(task.steps) && task.steps.some(step => !step.done));
         eligible.sort((a,b) => String(a.lastAutoRunAt || a.createdAt || "").localeCompare(String(b.lastAutoRunAt || b.createdAt || "")));
         const task = eligible[0];
         if (task) {
+          await env.ASTER_MEMORY.put(hourKey, String(hourRuns + 1), { expirationTtl: 60 * 60 * 3 });
+          await env.ASTER_MEMORY.put(dayKey, String(dayRuns + 1), { expirationTtl: 60 * 60 * 48 });
+          await appendActivity(env, { type: "work_started", taskId: task.id, taskText: task.text, summary: "Started an automatic work pass." });
           const pending = task.steps.map((step,index)=>({ ...step,index })).filter(step=>!step.done).slice(0,3);
           const profile = await env.ASTER_MEMORY.get("profile:main") || "";
           const response = await groqRequest(env, {
@@ -466,7 +517,7 @@ export default {
             body: JSON.stringify({
               model: MODEL,
               messages: [
-                { role: "system", content: "You are Aster's read-only autonomous task worker. Actually execute the supplied steps through research, analysis, calculations, comparisons, and drafting. Use browser search when current facts are needed. Work on at most three steps in this pass. Give concrete findings, outputs, and direct source URLs. Never claim a step is complete merely because you described it. Do not send messages, access private accounts, spend money, purchase, delete, modify external systems, or take consequential actions. Such steps must be marked as waiting for user approval. Be honest about failures and uncertainty. Produce a concise report organized by step." },
+                { role: "system", content: "You are Aster's read-only autonomous task worker. Actively make concrete progress on the supplied steps through research, analysis, calculations, comparisons, and drafting. Use browser search when current facts are needed. Work on at most three steps in this pass. Start by checking previous work and continue from the last unfinished point; do not repeat completed research. Give concrete findings, outputs, and direct source URLs. Never claim a step is complete merely because you described it. Do not send messages, access private accounts, spend money, purchase, delete, modify external systems, or take consequential actions. Mark such steps BLOCKED and explain exactly what approval is needed. If you cannot proceed, state BLOCKED and why. End with a clearly labeled NEXT ACTION line that tells the next run exactly where to continue. Be honest about failures and uncertainty. Produce a concise report organized by step." },
                 { role: "user", content: "Task: " + task.text + "\\nPending steps:\\n" + pending.map(step=>(step.index+1)+". "+step.text).join("\\n") + (profile ? "\\nRelevant saved context: " + profile : "") + (task.lastRun ? "\\nPrevious work; avoid repetition:\\n" + task.lastRun.slice(0,4000) : "") }
               ],
               tools: [{ type: "browser_search" }],
@@ -477,7 +528,15 @@ export default {
             })
           });
           if (!response.ok) {
+            const cooldownMs = response.status === 429 ? 15 * 60 * 1000 : 0;
+            if (cooldownMs) {
+              const hardQuota = /insufficient_quota|quota|daily limit/i.test(await response.clone().text().catch(()=>""));
+              const settingsNow = await readAgentSettings(env);
+              settingsNow.cooldownUntil = new Date(Date.now() + (hardQuota ? 6 * 60 * 60 * 1000 : cooldownMs)).toISOString();
+              await env.ASTER_MEMORY.put("ops:settings", JSON.stringify(settingsNow));
+            }
             await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "error", taskId: task.id, taskText: task.text, message: "Scheduled task work could not complete (HTTP " + response.status + ").", createdAt: new Date().toISOString() }));
+            await appendActivity(env, { type: "work_failed", taskId: task.id, taskText: task.text, summary: "Automatic work failed with HTTP " + response.status + "." });
           } else {
             const data = await response.json();
             const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
@@ -488,8 +547,14 @@ export default {
                 latest.lastRun = content.trim().slice(0,10000);
                 latest.lastRunAt = new Date().toISOString();
                 latest.lastAutoRunAt = latest.lastRunAt;
-                latest.status = "awaiting_review";
+                latest.workHistory = [...(latest.workHistory || []), { at: latest.lastRunAt, report: latest.lastRun.slice(0,3000) }].slice(-12);
+                const blocked = /\bBLOCKED\b/i.test(latest.lastRun);
+                latest.status = blocked ? "blocked" : "awaiting_review";
+                if (blocked) { latest.autoRun = false; latest.blockedReason = latest.lastRun.match(/BLOCKED\s*[:—-]?\s*([^\n]+)/i)?.[1]?.slice(0,500) || "Needs user input or approval."; }
+                const nextAction = latest.lastRun.match(/NEXT ACTION\s*[:—-]?\s*([^\n]+)/i);
+                if (nextAction) latest.nextAction = nextAction[1].trim().slice(0,500);
                 await env.ASTER_MEMORY.put("tasks:main", JSON.stringify(current));
+                await appendActivity(env, { type: blocked ? "task_blocked" : "work_completed", taskId: latest.id, taskText: latest.text, summary: blocked ? "Work blocked; auto-work paused for this task." : "Automatic work pass completed and saved for review.", nextAction: latest.nextAction || null });
               }
               await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "success", taskId: task.id, taskText: task.text, createdAt: new Date().toISOString() }));
             } else {
@@ -501,6 +566,7 @@ export default {
         }
       } catch {
         await env.ASTER_MEMORY.put("tasks:auto-run-status", JSON.stringify({ status: "error", message: "Scheduled task processing failed.", createdAt: new Date().toISOString() }));
+      }
       }
       // Daily performance report uses saved counters and task outcomes; it costs no AI tokens.
       if (scheduledAt.getUTCMinutes() === 0 && scheduledAt.getUTCHours() === 15) {
@@ -555,7 +621,7 @@ export default {
     if (url.pathname === "/diagnostic" && request.method === "GET") {
       return new Response(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aster password check</title><main style="font:16px system-ui;max-width:420px;margin:15vh auto;padding:24px"><h2>Aster password check</h2><p>Enter the same password you use to unlock Aster. It is checked on the server and never displayed or saved by this page.</p><form id="f"><input id="p" type="password" autocomplete="off" required style="box-sizing:border-box;width:100%;padding:12px"><button style="margin-top:12px;padding:10px">Check password</button></form><p id="result"></p></main><script>document.getElementById("f").addEventListener("submit",async e=>{e.preventDefault();const p=document.getElementById("p");const result=document.getElementById("result");const password=p.value;p.value="";result.textContent="Checking...";try{const r=await fetch("/diagnostic",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password})});const d=await r.json();if(!d.matches){result.textContent="NO MATCH: the password entered differs from the deployed secret.";return;}result.textContent="Password matches. Testing Aster's actual login request...";const h=await fetch("/history",{headers:{"Authorization":"Bearer "+password,"Cache-Control":"no-store"}});const body=await h.json().catch(()=>({}));result.textContent=h.status===200?"MATCH + LOGIN API ACCEPTED (HTTP 200). The issue is in the page's login flow.":"MATCH, BUT LOGIN API RETURNED HTTP "+h.status+": "+(body.error||"No error details.");}catch{result.textContent="Check failed. Try again.";}});</script>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
-    if (!["/chat", "/history", "/memory", "/briefing", "/tasks", "/tasks/plan", "/tasks/run", "/metrics", "/health", "/report"].includes(url.pathname)) return new Response("Not found", { status: 404 });
+    if (!["/chat", "/history", "/memory", "/briefing", "/tasks", "/tasks/plan", "/tasks/run", "/metrics", "/health", "/report", "/settings", "/activity"].includes(url.pathname)) return new Response("Not found", { status: 404 });
     if (!env.GROQ_API_KEY || !env.ASTER_ACCESS_PASSWORD || !env.ASTER_MEMORY) {
       const missing = [!env.GROQ_API_KEY && "GROQ_API_KEY", !env.ASTER_ACCESS_PASSWORD && "ASTER_ACCESS_PASSWORD", !env.ASTER_MEMORY && "ASTER_MEMORY KV binding"].filter(Boolean);
       return Response.json({ error: "Aster is not fully configured: " + missing.join(", ") + " missing." }, { status: 503 });
@@ -565,6 +631,33 @@ export default {
     const expectedPassword = env.ASTER_ACCESS_PASSWORD.trim();
     if (supplied.length !== expectedPassword.length || supplied !== expectedPassword) {
       return Response.json({ error: "Access password not accepted." }, { status: 401 });
+    }
+    if (url.pathname === "/settings" && request.method === "GET") {
+      try { return Response.json({ settings: await readAgentSettings(env) }, { headers: { "cache-control": "no-store" } }); }
+      catch { return Response.json({ error: "Could not load Aster's settings." }, { status: 500 }); }
+    }
+    if (url.pathname === "/settings" && request.method === "PUT") {
+      try {
+        const body = await request.json();
+        const current = await readAgentSettings(env);
+        const next = { ...current };
+        if (typeof body.autoWorkEnabled === "boolean") next.autoWorkEnabled = body.autoWorkEnabled;
+        for (const [key,min,max] of [["maxRunsPerHour",1,12],["maxRunsPerDay",1,100],["dailyTokenBudget",5000,80000]]) {
+          if (body[key] !== undefined) {
+            if (!Number.isInteger(body[key]) || body[key] < min || body[key] > max) return Response.json({ error: key + " is outside the allowed range." }, { status: 400 });
+            next[key] = body[key];
+          }
+        }
+        await env.ASTER_MEMORY.put("ops:settings", JSON.stringify(next));
+        await appendActivity(env, { type: "settings", summary: "Auto-work settings updated.", details: next });
+        return Response.json({ ok: true, settings: next });
+      } catch { return Response.json({ error: "Could not update Aster's settings." }, { status: 500 }); }
+    }
+    if (url.pathname === "/activity" && request.method === "GET") {
+      try {
+        const items = await env.ASTER_MEMORY.get("ops:activity", "json") || [];
+        return Response.json({ activity: items.slice(-50).reverse() }, { headers: { "cache-control": "no-store" } });
+      } catch { return Response.json({ error: "Could not load Aster's activity history." }, { status: 500 }); }
     }
     if (url.pathname === "/metrics" && request.method === "GET") {
       try {
@@ -644,7 +737,7 @@ export default {
           body: JSON.stringify({
             model: MODEL,
             messages: [
-              { role: "system", content: "You are Aster's read-only task execution engine. Actually work on the supplied steps: research, analyze, calculate, draft, compare, and produce concrete findings or deliverables. Use web search when current or factual external information is needed. Work on at most three steps in this pass. For each step, clearly state what you did, the result, and any sources/URLs. Never claim a step is complete if you only described how someone else could do it. Do not send messages, access private accounts, spend money, purchase, delete, modify external systems, or take consequential actions. If a step requires such an action, explain that it is waiting for the user's approval. Be explicit about uncertainty and failures. Return a useful, concise work report organized by step number." },
+              { role: "system", content: "You are Aster's read-only task execution engine. Make concrete progress on the supplied steps: research, analyze, calculate, draft, compare, and produce deliverables. Use web search when current or factual external information is needed. Work on at most three steps per pass. Continue from prior work without repeating it. For each step state what you did and the result. Never claim completion just because you described a possible action. Never send messages, access private accounts, spend money, purchase, delete, modify external systems, or take consequential actions. If approval is needed, write BLOCKED and explain why. End with NEXT ACTION: and a precise continuation instruction. Be explicit about uncertainty and failures." },
               { role: "user", content: "Task: " + task.text + "\\nPending steps to work on now:\\n" + pending.map(step=>(step.index+1)+". "+step.text).join("\\n") + (profile ? "\\nRelevant saved context: " + profile : "") + previous }
             ],
             tools: [{ type: "browser_search" }],
@@ -663,8 +756,14 @@ export default {
         if (typeof content !== "string" || !content.trim()) return Response.json({ error: "Aster returned no usable work report. The task remains unchanged." }, { status: 502 });
         task.lastRun = content.trim().slice(0,10000);
         task.lastRunAt = new Date().toISOString();
-        task.status = "awaiting_review";
+        task.workHistory = [...(task.workHistory || []), { at: task.lastRunAt, report: task.lastRun.slice(0,3000) }].slice(-12);
+        const blocked = /\bBLOCKED\b/i.test(task.lastRun);
+        task.status = blocked ? "blocked" : "awaiting_review";
+        if (blocked) { task.autoRun = false; task.blockedReason = task.lastRun.match(/BLOCKED\s*[:—-]?\s*([^\n]+)/i)?.[1]?.slice(0,500) || "Needs user input or approval."; }
+        const nextAction = task.lastRun.match(/NEXT ACTION\s*[:—-]?\s*([^\n]+)/i);
+        if (nextAction) task.nextAction = nextAction[1].trim().slice(0,500);
         await env.ASTER_MEMORY.put("tasks:main", JSON.stringify(tasks));
+        await appendActivity(env, { type: blocked ? "task_blocked" : "work_completed", taskId: task.id, taskText: task.text, summary: blocked ? "Manual work pass is blocked." : "Manual work pass completed and saved for review.", nextAction: task.nextAction || null });
         return Response.json({ ok: true, tasks, report: task.lastRun });
       } catch {
         return Response.json({ error: "Aster's task run failed. The saved task and its steps were left unchanged." }, { status: 500 });
