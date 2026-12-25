@@ -335,7 +335,7 @@ async function runNbaResearch(env) {
     // Avoid stale/model-generated schedule claims. Every count, date and status
     // shown to the user below is computed from the timestamped deterministic feed.
     const scheduleSummary = scheduleVerified
-      ? "Schedule source: " + scheduleSource + ". At " + stamp + " ET schedule status: " +
+      ? "Schedule source: " + scheduleSource + ". At " + new Date(stamp).toLocaleString("en-US", { timeZone: "America/New_York", dateStyle: "medium", timeStyle: "short" }) + " ET schedule status: " +
         upcomingGames.length + " upcoming, " + liveGames.length + " live, " +
         completedGames.length + " completed" +
         (conflictGames.length ? ", " + conflictGames.length + " unknown/conflicting" : "") + "."
