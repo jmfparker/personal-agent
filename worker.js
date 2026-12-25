@@ -123,39 +123,68 @@ const PAGE = String.raw`<!doctype html>
 <meta name="theme-color" content="#101114">
 <title>Aster</title>
 <style>
-:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#101114;color:#f3f3f3}
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;flex-direction:column}
-header{padding:18px 16px;border-bottom:1px solid #292b31;display:flex;align-items:center;justify-content:space-between}
-.brand{font-size:20px;font-weight:650;letter-spacing:.2px}.status{font-size:12px;color:#9da3ad;margin-top:3px}
-button{border:1px solid #41444d;border-radius:12px;background:#202229;color:#f5f5f5;padding:10px 13px;font-size:14px}
-main{width:100%;max-width:780px;margin:0 auto;flex:1;display:flex;flex-direction:column;padding:16px;min-height:0}
-#messages{flex:1;display:flex;flex-direction:column;gap:14px;padding:8px 0 20px}
-.msg{max-width:88%;padding:13px 15px;border-radius:17px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
-.user{align-self:flex-end;background:#344b70}.assistant{align-self:flex-start;background:#22252c;border:1px solid #30333b}
-#intro{color:#aeb3bd;text-align:center;margin:auto 0;line-height:1.55;padding:28px 12px}
-form{display:flex;gap:9px;padding-bottom:max(12px,env(safe-area-inset-bottom))}
-textarea{flex:1;resize:none;min-height:48px;max-height:140px;border-radius:15px;border:1px solid #41444d;background:#1b1d23;color:#fff;padding:13px;font:inherit;font-size:16px;outline:none}
-textarea:focus{border-color:#8798b8}#send{background:#e8eaf0;color:#17181b;border:0;font-weight:650;padding:0 18px}
-#send:disabled{opacity:.45}#login{position:fixed;inset:0;background:#101114;display:flex;align-items:center;justify-content:center;padding:24px}
-.loginbox{width:100%;max-width:380px}.loginbox h1{font-size:28px;margin-bottom:6px}.loginbox p,.hint{color:#aeb3bd;line-height:1.5;font-size:14px}
-.loginbox input{width:100%;padding:14px;border-radius:12px;border:1px solid #41444d;background:#1b1d23;color:white;font-size:16px;margin:12px 0}
-.loginbox button{width:100%;background:#e8eaf0;color:#17181b;font-weight:650;padding:13px}
-#error{color:#ff9b9b;font-size:13px;min-height:20px}
-footer{font-size:11px;color:#777e89;text-align:center;padding:0 8px 8px}
-#memoryPanel{display:none;position:fixed;inset:0;z-index:20;background:#000b;align-items:center;justify-content:center;padding:18px}
-.memorybox{width:100%;max-width:620px;max-height:90vh;overflow:auto;background:#202229;border:1px solid #41444d;border-radius:18px;padding:20px;box-shadow:0 18px 60px #0009}
-.memorybox h2{margin:0 0 6px;font-size:21px}.memorybox p{color:#aeb3bd;font-size:13px;line-height:1.5}
-#memoryText{width:100%;min-height:300px;max-height:52vh;resize:vertical;border-radius:12px;border:1px solid #41444d;background:#15171c;color:#f5f5f5;padding:13px;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-.memoryActions{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;margin-top:12px}
+:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#0b1118;color:#edf2f7;--muted:#91a0b2;--line:#263544;--panel:#121d28;--accent:#8ed8c5;--accent2:#a8c7fa}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:radial-gradient(ellipse at 50% -20%,#203b43 0%,#111d27 42%,#0b1118 78%);background-attachment:fixed}
+header{position:sticky;top:0;z-index:5;padding:13px max(16px,calc((100vw - 920px)/2));border-bottom:1px solid #263744;background:#0c151deF;backdrop-filter:blur(18px);display:flex;align-items:center;justify-content:space-between;gap:14px}
+.brandwrap{display:flex;align-items:center;gap:11px;min-width:150px}
+.brandmark{width:38px;height:38px;display:grid;place-items:center;border-radius:13px;background:linear-gradient(145deg,#a8e4d4,#5f9f9c);color:#10252a;font-size:20px;font-weight:800;box-shadow:0 5px 20px #5f9f9c30}
+.brand{font-size:19px;font-weight:750;letter-spacing:.3px}.status{font-size:11px;color:#91a0b2;margin-top:3px}
+.nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+button{border:1px solid #304354;border-radius:12px;background:#172430;color:#dce7ef;padding:9px 12px;font-size:13px;font-weight:600;transition:background .18s,border-color .18s,transform .18s;cursor:pointer}
+button:hover{background:#223746;border-color:#52716f}button:active{transform:scale(.98)}
+#briefing{background:#183b3a;border-color:#386d67;color:#b8eee0}
+#clear{color:#a8b5c1;background:transparent}
+main{width:100%;max-width:860px;margin:0 auto;flex:1;display:flex;flex-direction:column;padding:22px 18px 12px;min-height:0}
+#messages{flex:1;display:flex;flex-direction:column;gap:15px;padding:10px 0 24px;overflow-y:auto;scroll-behavior:smooth}
+.msg{max-width:86%;padding:14px 17px;border-radius:18px;line-height:1.62;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;box-shadow:0 5px 18px #0002}
+.user{align-self:flex-end;background:linear-gradient(135deg,#244d57,#28566a);border:1px solid #3d7880;color:#f1fbff;border-bottom-right-radius:6px}
+.assistant{align-self:flex-start;background:#14212b;border:1px solid #2b3c49;color:#e3ebf1;border-bottom-left-radius:6px}
+#intro{color:#c4d3dc;text-align:center;margin:auto;padding:48px 16px;line-height:1.7;font-size:17px;max-width:500px}
+#intro:before{content:"✳";display:grid;place-items:center;width:64px;height:64px;margin:0 auto 18px;border-radius:22px;background:linear-gradient(145deg,#a8e4d4,#609f9c);color:#10252a;font-size:34px;box-shadow:0 12px 35px #70b8aa30}
+form#form{display:flex;gap:10px;padding:12px;background:#111d27;border:1px solid #2a3b48;border-radius:19px;box-shadow:0 12px 40px #0004;margin:0 0 12px}
+textarea#input{flex:1;resize:none;min-height:48px;max-height:150px;border-radius:13px;border:1px solid #344958;background:#0d1821;color:#f2f7fa;padding:13px;font:inherit;font-size:16px;outline:none}
+textarea#input:focus{border-color:#79b9ad;box-shadow:0 0 0 3px #79b9ad20}
+#send{background:linear-gradient(135deg,#b3e8d9,#7cbeb1);color:#10252a;border:0;font-weight:750;padding:0 20px;min-width:76px}
+#send:disabled{opacity:.45}
+footer{font-size:11px;color:#718394;text-align:center;padding:2px 8px 10px}
+#login{position:fixed;inset:0;z-index:30;background:radial-gradient(ellipse at 50% 25%,#203b43,#0b1118 68%);display:flex;align-items:center;justify-content:center;padding:24px}
+.loginbox{width:100%;max-width:390px;padding:30px;border:1px solid #2c4550;border-radius:24px;background:#111e28eF;box-shadow:0 25px 80px #0008}
+.loginbox h1{font-size:29px;margin:4px 0 8px;letter-spacing:-.6px}.loginbox h1:before{content:"✳";display:block;color:#9edccb;font-size:34px;margin-bottom:12px}
+.loginbox p,.hint{color:#9fb0bd;line-height:1.55;font-size:14px}
+.loginbox input{width:100%;padding:14px;border-radius:12px;border:1px solid #344958;background:#0d1821;color:white;font-size:16px;margin:12px 0}
+.loginbox button{width:100%;background:linear-gradient(135deg,#b3e8d9,#7cbeb1);color:#10252a;border:0;font-weight:750;padding:13px}
+#error{color:#ffaaaa;font-size:13px;min-height:20px}
+#memoryPanel,#tasksPanel,#systemPanel{background:#050b11c9!important;backdrop-filter:blur(8px)}
+.memorybox{width:100%;max-width:620px;max-height:90vh;overflow:auto;background:#13212c;border:1px solid #344a58;border-radius:22px;padding:22px;box-shadow:0 24px 80px #000b}
+.memorybox h2{margin:0 0 7px;font-size:21px;letter-spacing:-.3px}.memorybox p{color:#9fb0bd;font-size:13px;line-height:1.55}
+#memoryText{width:100%;min-height:300px;max-height:52vh;resize:vertical;border-radius:12px;border:1px solid #344958;background:#0c1720;color:#f2f7fa;padding:13px;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.memoryActions{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;margin-top:14px}
 .memoryActions .right{display:flex;gap:8px;margin-left:auto}
 #deleteMemory{border-color:#854b4b;color:#ffb4b4}
-#memoryStatus{min-height:18px;color:#b9c7df;font-size:12px;margin-top:8px}
-@media(min-width:600px){main{padding:22px}.msg{max-width:78%}}
+#memoryStatus,#taskStatus{min-height:18px;color:#a8d8cd;font-size:12px;margin-top:8px}
+#systemText{background:#0c1720!important;border:1px solid #304554!important;border-radius:13px!important;color:#c4d4de}
+a{color:#a8d9d0!important}
+@media(max-width:650px){
+ header{padding:10px 12px;display:block}
+ .brandwrap{margin-bottom:10px}
+ .nav{justify-content:flex-start;flex-wrap:nowrap;overflow-x:auto;padding:1px 0 3px;scrollbar-width:none}
+ .nav::-webkit-scrollbar{display:none}
+ .nav button{white-space:nowrap;padding:8px 10px;font-size:12px}
+ main{padding:15px 12px 8px}
+ .msg{max-width:92%;font-size:14px;padding:12px 14px}
+ #intro{padding:34px 10px;font-size:16px}
+ form#form{padding:8px;gap:7px;border-radius:16px}
+ #send{min-width:62px;padding:0 13px}
+ .loginbox{padding:24px 20px}
+ .memorybox{padding:18px;border-radius:18px}
+}
+@media(min-width:900px){main{padding-top:28px}#messages{padding-top:18px}}
 </style>
 </head>
 <body>
-<header><div><div class="brand">Aster</div><div class="status" id="status">Your independent AI assistant</div></div><div style="display:flex;gap:8px"><button id="briefing" type="button">Daily NBA pick</button><button id="system" type="button">System</button><button id="tasks" type="button">Tasks</button><button id="memory" type="button">Memory</button><button id="clear" type="button">Clear chat</button></div></header>
-<main><div id="messages"><div id="intro">I'm Aster.<br>What would you like to work on?</div></div>
+<header><div class="brandwrap"><div class="brandmark">✳</div><div><div class="brand">Aster</div><div class="status" id="status">Your independent AI assistant</div></div></div><nav class="nav" aria-label="Aster tools"><button id="briefing" type="button">Daily NBA pick</button><button id="system" type="button">System</button><button id="tasks" type="button">Tasks</button><button id="memory" type="button">Memory</button><button id="clear" type="button">Clear chat</button></nav></header>
+<main><div id="messages"><div id="intro">I'm Aster.<br>Ready when you are. What would you like to work on?</div></div>
 <form id="form"><textarea id="input" rows="1" placeholder="Message Aster..." aria-label="Message Aster"></textarea><button id="send" type="submit">Send</button></form>
 <footer>Your conversation is saved privately so it follows you between sessions.</footer></main>
 <div id="memoryPanel" role="dialog" aria-modal="true" aria-labelledby="memoryTitle">
