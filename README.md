@@ -25,3 +25,42 @@ This repository is public, so never commit API keys, access passwords, private c
 The chat endpoint is password-protected, but this first version does not yet have account management, per-user rate limits, or a persistent server-side memory database. Avoid highly sensitive information until those safeguards are added.
 
 Cloudflare Workers Free currently includes up to 100,000 requests per day, subject to its other free-tier limits. Groq's free API tier also has model-specific limits. No paid plan is required for this setup.
+
+
+## Independent runtime architecture
+
+Aster's request path is organized into focused components:
+
+- **Retrieval:** public-web lookup, with successful search results cached in KV for 15 minutes to avoid repeat fetches.
+- **Context and memory:** loads the saved conversation and durable profile from KV, then assembles the model context.
+- **Reasoning and response:** sends the assembled request to Groq and formats the returned answer.
+- **Task planning:** converts a saved task into ordered steps; checking steps remains user-controlled.
+- **Resilience layer (`runtime.js`):** centralizes Groq requests, transient-error handling, bounded exponential back-off, metrics, and reusable KV caching.
+- **Persistence:** saves chat, memory, tasks, briefings, cache entries, and operational counters in the existing KV namespace.
+
+### Rate limits and retries
+
+The runtime retries transient network failures and HTTP 408, 409, 425, 429, 500, 502, 503, and 504 responses. Back-off starts at 500 ms and doubles, with a maximum of three attempts and a five-second automatic wait ceiling. If Groq indicates that its quota will reset later than that ceiling, Aster returns the rate-limit response immediately rather than repeatedly spending requests against an exhausted quota. This is deliberate: retrying a daily quota exhaustion cannot create more quota.
+
+### Monitoring
+
+The password-protected `GET /metrics` endpoint reports today's upstream Groq attempt count, successes, errors, rate-limit responses, retries, average latency, and the latest 100 sanitized events. Metrics contain no prompts, chat content, passwords, or API keys. Daily aggregates are retained for 14 days; event samples for 7 days. KV is eventually consistent, so counters are operational estimates under simultaneous high concurrency, not billing-grade totals.
+
+### Tests
+
+Run the no-key local test suite with:
+
+```sh
+node --test runtime.test.js
+```
+
+GitHub Actions runs these tests on every push, alongside syntax checks. The tests simulate transient 429 recovery, a long quota reset, server errors, permanent client errors, and cache hits. They do not consume Groq quota.
+
+### Operating guidelines
+
+1. Cache repeatable retrieval results; do not cache private chat completions by default.
+2. Keep prompts and completion limits focused, and avoid unnecessary memory-consolidation calls.
+3. Treat long Groq quota resets as a pause condition, not a reason to hammer the API.
+4. Inspect `/metrics` periodically and reduce request frequency when 429s or latency rise.
+5. Keep external side effects behind explicit user approval. Planning and research can run independently; sending, purchasing, deleting, or changing external accounts cannot.
+6. Aster runs within Cloudflare's request lifecycle and free-tier limits. This is not an always-on background computer; scheduled work must use Cloudflare Cron Triggers and stay within their runtime quotas.
