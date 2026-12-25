@@ -12,17 +12,17 @@ async function searchPublicWeb(query) {
     const html = await response.text();
     const decode = value => value
       .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'")
-      .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#(\\d+);/g, (_, n) => String.fromCharCode(Number(n)));
-    const strip = value => decode(value.replace(/<[^>]*>/g, " ").replace(/\\s+/g, " ").trim());
+      .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
+    const strip = value => decode(value.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim());
     const results = [];
-    const linkPattern = /<a[^>]*class=["'][^"']*result-link[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\\s\\S]*?)<\\/a>/gi;
+    const linkPattern = /<a[^>]*class=["'][^"']*result-link[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
     let match;
     while ((match = linkPattern.exec(html)) && results.length < 6) {
       const href = decode(match[1]);
       const title = strip(match[2]);
-      if (!/^https?:\\/\\//i.test(href) || !title) continue;
+      if (!/^https?:\/\//i.test(href) || !title) continue;
       const tail = html.slice(linkPattern.lastIndex, linkPattern.lastIndex + 1800);
-      const snippetMatch = tail.match(/class=["'][^"']*result-snippet[^"']*["'][^>]*>([\\s\\S]*?)<\\/td>/i);
+      const snippetMatch = tail.match(/class=["'][^"']*result-snippet[^"']*["'][^>]*>([\s\S]*?)<\/td>/i);
       results.push({ title, url: href, snippet: snippetMatch ? strip(snippetMatch[1]) : "" });
     }
     return results.length ? results : [{ note: "No usable web results were returned. Try a narrower query." }];
