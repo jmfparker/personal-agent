@@ -81,58 +81,108 @@ async function readWorkspaceContext(env) {
 }
 
 
-// On-demand NBA research: return up to three currently verifiable FanDuel picks.
+// Multi-pass NBA research: independently investigate the slate, player projections, and live market/news,
+// then synthesize only picks whose FanDuel market and price can be verified.
 async function runNbaResearch(env) {
-  let stage = "prepare prompt";
+  let stage = "prepare research";
   try {
     if (!env.GROQ_API_KEY) throw new Error("Aster's AI provider is not configured.");
-    const now = new Date(), date = now.toISOString().slice(0,10);
-    const prompt = [
-      "You are Aster's NBA research analyst. Conduct thorough current-data research to identify up to THREE strongest-supported individual NBA bets currently available at FanDuel, ranked #1 to #3.",
-      "Search and cross-check today's/upcoming schedules and tip times; team/player records and standings; box-score and advanced stats including usage, pace, offensive/defensive rating, true shooting, rebound/assist rates and matchup data; recent form and minutes/role trends; opponent tendencies; injuries, status designations, expected starters and lineup news; rest, travel and back-to-backs; current betting markets and odds.",
-      "For every pick verify the exact market, line and American odds currently available at FanDuel, preferably from a current direct FanDuel page or a reliable live odds source explicitly identifying FanDuel. If FanDuel availability or exact price cannot be verified, do not present it as available. Never fabricate odds, lines, injuries, stats, links or sources.",
-      "Write for a normal person, not a betting-data terminal. Do NOT use a Markdown table, dense paragraphs, HTML, raw citation markers, footnote codes, or repeated boilerplate. Use this exact compact plain-text structure with blank lines: a one-sentence friendly intro; then for each pick: 'PICK 1 — Player — Over/Under X.X points/rebounds/assists' on its own line, 'Game: Away at Home · tip time and timezone', 'FanDuel: odds · implied probability', 'Why: two short plain-English sentences using the strongest verified stats and matchup context', and 'Risk: one short sentence about the most important injury/minutes/matchup uncertainty'. Separate picks with a blank line and a simple '---'. After the picks add 'My ranking' with one short sentence per pick explaining the ranking based on estimated value and confidence, not just the highest implied probability. Finish with one concise note that lines can move and should be rechecked before betting. Put source URLs in a short 'Sources' section at the very end, one source per line with a descriptive name and full URL; no inline citation clutter. Keep the whole answer under 700 words and use conversational wording.",
-      "Use the exact market and line consistently: if the market is Over 25.5 points, do not label it '25+ points'. Calculate American-odds implied probability correctly (negative odds: abs(odds)/(abs(odds)+100); positive odds: 100/(odds+100)). Do not invent precision or claim a pick is value unless the estimated probability supports it. If fewer than three qualify, return fewer. If none qualify, say NO VERIFIED PICKS and do not include example picks or a conflicting disclaimer.",
-      "No parlays, stake sizes, chasing losses, guarantees or certainty claims. End noting lines and availability can change.",
-      "Research date: "+date+". Current timestamp: "+now.toISOString()+"."
-    ].join("\\n\\n");
-    stage = "send request to Groq Chat Completions with browser search";
-    const response = await groqRequest(env, {
-      method:"POST",
-      headers:{ "Content-Type":"application/json" },
-      body:JSON.stringify({
-        model:MODEL,
-        messages:[{role:"user",content:prompt}],
-        tools:[{type:"browser_search"}],
-        tool_choice:"required",
-        reasoning_effort:"low",
-        max_completion_tokens:5000,
-        stream:false
+    const now = new Date();
+    const date = now.toISOString().slice(0, 10);
+    const stamp = now.toISOString();
+    const headers = { "Content-Type": "application/json" };
+    const searchPass = async (label, instructions) => {
+      const prompt = [
+        "You are conducting one focused part of a live NBA betting research dossier for " + date + ".",
+        instructions,
+        "Use current web search, not memory. Prefer primary/official sources (NBA, team injury reports, official stats) and reputable live odds sources. Record exact source URLs and what each source actually establishes. Distinguish confirmed facts from projections, stale reports, and unverified claims. Do not recommend bets or invent missing data.",
+        "Return a concise evidence dossier with: findings, exact data and timestamps where available, unresolved gaps, and descriptive source links. Maximum 1,500 words.",
+        "Current timestamp: " + stamp
+      ].join("\n\n");
+      const response = await groqRequest(env, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model: MODEL,
+          messages: [{ role: "user", content: prompt }],
+          tools: [{ type: "browser_search" }],
+          tool_choice: "required",
+          reasoning_effort: "low",
+          max_completion_tokens: 2600,
+          stream: false
+        })
+      }, { operation: "nba_research_" + label });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const msg = String(data?.error?.message || data?.message || "Unknown provider error").replace(/[\r\n]+/g, " ").slice(0, 260);
+        throw new Error(label + " research failed: Groq HTTP " + response.status + ": " + msg);
+      }
+      const content = String(data?.choices?.[0]?.message?.content || "").trim();
+      if (!content) throw new Error(label + " research returned no evidence.");
+      return content.slice(0, 12500);
+    };
+
+    stage = "collect independent research";
+    const passes = await Promise.all([
+      searchPass("slate", [
+        "SLATE / TEAM CONTEXT: Find today's and the next 24 hours' NBA games, tip times and time zones; current standings and team records; team pace, offensive/defensive ratings, recent form, rest days, travel and back-to-back context. Identify matchup-level advantages and cite current sources."
+      ].join(" ")),
+      searchPass("player", [
+        "PLAYER / PROJECTION CONTEXT: Find likely relevant player props for the current slate. Research season and recent game logs, minutes and role trends, usage, true shooting, rebound and assist rates, opponent positional tendencies, pace and matchup context. Use actual sample sizes and dates; distinguish season rates from recent splits. Cite sources."
+      ].join(" ")),
+      searchPass("availability", [
+        "INJURIES / MARKET VERIFICATION: Find the latest official injury reports, player status designations, expected starters and lineup news. Then investigate current FanDuel NBA player-prop markets and exact lines/American odds. Prefer direct FanDuel listings; if inaccessible, use a reputable odds source only when it explicitly identifies FanDuel and gives a current timestamp. State clearly which prices are not verified."
+      ].join(" "))
+    ]);
+
+    stage = "rank evidence and verify candidate picks";
+    const synthesisPrompt = [
+      "You are Aster's senior NBA betting analyst. Use ONLY the research dossier below, and conduct a careful final synthesis. Current date: " + date + "; current timestamp: " + stamp + ".",
+      "Goal: identify up to THREE strongest individual NBA bets for FanDuel, ranked by estimated betting value and confidence—not by likelihood to win alone.",
+      "RESEARCH DOSSIER:",
+      "=== SLATE AND TEAM CONTEXT ===\n" + passes[0],
+      "=== PLAYER AND MATCHUP DATA ===\n" + passes[1],
+      "=== INJURIES, LINEUPS AND FAN DUEL MARKETS ===\n" + passes[2],
+      "For every candidate, cross-check that the game is on the current slate, player availability and role are current, supporting stats match the cited dates/sample, and the exact market/line/American odds are explicitly confirmed as FanDuel. Never infer a FanDuel line from another sportsbook. If the direct FanDuel market cannot be verified, exclude it rather than presenting it as available.",
+      "For each qualifying pick, estimate a reasonable probability range from the evidence, compare it with the odds-implied probability, and state the estimated edge only when the evidence genuinely supports it. Do not fabricate model precision or claim a positive edge without support. Correct implied probability: negative American odds = abs(odds)/(abs(odds)+100); positive odds = 100/(odds+100). Label estimates as estimates, not facts.",
+      "Consider minutes/role, usage, recent and season performance, opponent tendencies, pace, team defensive/offensive context, injuries and replacement effects, rest/travel/back-to-backs, likely game script, and market price. Explain the strongest reasons and the main way each bet could fail.",
+      "Be strict: fewer than three picks is fine; NO VERIFIED PICKS is the correct answer if the market, line, availability, or evidence is insufficient. Do not fill a quota. No parlays, stake sizing, guarantees, certainty claims, or pressure to bet.",
+      "Write a human-readable report under 700 words. No tables, citation tokens, footnote codes, or dense stat dumps. Format each pick exactly as: 'PICK 1 — Player — Over/Under X.X [market]'; 'Game: Away at Home · tip time and timezone'; 'FanDuel: [American odds] · [implied probability]'; 'Why: two short plain-English sentences with the most relevant verified stats and matchup'; 'Value: estimated probability/range versus implied probability, or say edge is unclear'; 'Risk: one sentence with the key injury/minutes/matchup uncertainty'. Separate picks with '---'. Add a short 'Why these are ranked this way' section. Put descriptive source links at the end, grouped by pick or research category. No raw URLs without descriptive labels. If the evidence does not support an estimate, say so.",
+      "Do not claim a source proves something it does not. Mention when a source is delayed, blocked, or not independently verified. State the research timestamp and remind the user that lines and availability can change before placing a bet."
+    ].join("\n\n");
+
+    const finalResponse = await groqRequest(env, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model: MODEL,
+        messages: [{ role: "user", content: synthesisPrompt }],
+        reasoning_effort: "medium",
+        max_completion_tokens: 5000,
+        stream: false
       })
-    }, {operation:"nba_research"});
-    stage = "read Groq response";
-    const data=await response.json().catch(()=>({}));
-    if(!response.ok) {
-      const providerMessage=String(data?.error?.message||data?.message||"Unknown provider error").replace(/[\\r\\n]+/g," ").slice(0,320);
-      const code=String(data?.error?.code||data?.error?.type||"provider_error").slice(0,80);
-      throw new Error("Groq HTTP "+response.status+" ("+code+"): "+providerMessage);
+    }, { operation: "nba_research_synthesis" });
+    const finalData = await finalResponse.json().catch(() => ({}));
+    if (!finalResponse.ok) {
+      const msg = String(finalData?.error?.message || finalData?.message || "Unknown provider error").replace(/[\r\n]+/g, " ").slice(0, 260);
+      throw new Error("Final analysis failed: Groq HTTP " + finalResponse.status + ": " + msg);
     }
-    stage = "extract research report";
-    const reportText=String(data?.choices?.[0]?.message?.content||"").trim();
-    if(!reportText) {
-      const finish=String(data?.choices?.[0]?.finish_reason||"unknown");
-      throw new Error("Groq returned an empty report (finish reason: "+finish+").");
-    }
+    const reportText = String(finalData?.choices?.[0]?.message?.content || "").trim();
+    if (!reportText) throw new Error("Final analysis returned an empty report.");
+
     stage = "save research report";
-    const report={content:reportText,createdAt:new Date().toISOString(),date};
-    await env.ASTER_MEMORY.put("nba-pick:latest",JSON.stringify(report),{expirationTtl:604800});
-    await env.ASTER_MEMORY.put("nba-pick:status",JSON.stringify({status:"success",createdAt:report.createdAt,source:"on_demand",picksRequested:3,providerApi:"chat_completions"}),{expirationTtl:604800});
-    await appendActivity(env,{type:"nba_research",summary:"Completed on-demand NBA/FanDuel research using Groq browser search."});
+    const report = { content: reportText, createdAt: new Date().toISOString(), date, researchPasses: 3, method: "multi_pass_live_research" };
+    await env.ASTER_MEMORY.put("nba-pick:latest", JSON.stringify(report), { expirationTtl: 604800 });
+    await env.ASTER_MEMORY.put("nba-pick:status", JSON.stringify({
+      status: "success", createdAt: report.createdAt, source: "on_demand",
+      picksRequested: 3, researchPasses: 3, providerApi: "chat_completions"
+    }), { expirationTtl: 604800 });
+    await appendActivity(env, { type: "nba_research", summary: "Completed multi-pass NBA/FanDuel research: slate, player analytics, injury/lineup and market verification." });
     return report;
-  } catch(error) {
-    const name=String(error?.name||"Error").slice(0,60);
-    const message=String(error?.message||error||"Unknown error").replace(/[\\r\\n]+/g," ").slice(0,350);
-    throw new Error("NBA research ["+stage+"; "+name+"]: "+message);
+  } catch (error) {
+    const name = String(error?.name || "Error").slice(0, 60);
+    const message = String(error?.message || error || "Unknown error").replace(/[\r\n]+/g, " ").slice(0, 350);
+    throw new Error("NBA research [" + stage + "; " + name + "]: " + message);
   }
 }
 
