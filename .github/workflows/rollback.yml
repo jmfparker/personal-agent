@@ -1,5 +1,5 @@
 name: Roll back Aster
-run-name: Roll back commit \${{ inputs.target_sha }}
+run-name: Roll back commit ${{ inputs.target_sha }}
 on:
   workflow_dispatch:
     inputs:
@@ -21,7 +21,7 @@ jobs:
           fetch-depth: 0
       - name: Revert selected change
         env:
-          TARGET_SHA: \${{ inputs.target_sha }}
+          TARGET_SHA: ${{ inputs.target_sha }}
         run: |
           if ! echo "$TARGET_SHA" | grep -Eq '^[a-fA-F0-9]{40}$'; then
             echo "A full 40-character commit SHA is required."
@@ -44,6 +44,6 @@ jobs:
       - name: Redeploy reverted production
         uses: cloudflare/wrangler-action@v4
         with:
-          apiToken: \${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: deploy
