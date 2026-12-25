@@ -31,4 +31,5 @@ jobs:
       - name: Run Aster
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-        run: python -u agent.py --prompt "${{ inputs.prompt || 'Introduce yourself briefly. Explain what you are able to do right now.' }}"
+          ASTER_PROMPT: ${{ github.event.inputs.prompt || 'Introduce yourself briefly. Explain what you are able to do right now.' }}
+        run: python -u agent.py --prompt "$ASTER_PROMPT"
