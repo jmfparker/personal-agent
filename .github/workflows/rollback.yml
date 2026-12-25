@@ -1,0 +1,49 @@
+name: Roll back Aster
+run-name: Roll back commit \${{ inputs.target_sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      target_sha:
+        description: "Full SHA of the single-parent commit to revert"
+        required: true
+        type: string
+permissions:
+  contents: write
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out production branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Revert selected change
+        env:
+          TARGET_SHA: \${{ inputs.target_sha }}
+        run: |
+          if ! echo "$TARGET_SHA" | grep -Eq '^[a-fA-F0-9]{40}$'; then
+            echo "A full 40-character commit SHA is required."
+            exit 1
+          fi
+          git fetch origin main
+          git checkout main
+          git pull --ff-only origin main
+          git merge-base --is-ancestor "$TARGET_SHA" HEAD || {
+            echo "The selected commit is not an ancestor of production main."
+            exit 1
+          }
+          parents=$(git rev-list --parents -n 1 "$TARGET_SHA" | awk '{print NF}')
+          if [ "$parents" -ne 2 ]; then
+            echo "Only single-parent commits can be reverted automatically."
+            exit 1
+          fi
+          git -c user.name="Aster Rollback" -c user.email="aster-rollback@users.noreply.github.com" revert --no-edit "$TARGET_SHA"
+          git push origin main
+      - name: Redeploy reverted production
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: \${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy
