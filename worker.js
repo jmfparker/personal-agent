@@ -81,7 +81,7 @@ async function readWorkspaceContext(env) {
 }
 
 
-// Multi-pass NBA research with an independent candidate audit and deterministic odds math.
+// Three-pass NBA research with cross-validation and deterministic odds math.
 async function runNbaResearch(env) {
   let stage = "prepare research";
   try {
@@ -133,7 +133,7 @@ async function runNbaResearch(env) {
       ].join(" "))
     ]);
 
-    stage = "final analysis from audited evidence";
+    stage = "final analysis from cross-validated evidence";
     const synthesisPrompt = [
       "You are Aster's senior NBA betting analyst. The following are research evidence and an independent fact-check. Treat every FAIL or missing verification as disqualifying. Current date: " + date + "; timestamp: " + stamp + ".",
       "=== ORIGINAL SLATE / TEAM DOSSIER ===\n" + passes[0],
@@ -184,7 +184,7 @@ async function runNbaResearch(env) {
       picksRequested: 3, researchPasses: 3, providerApi: "chat_completions",
       validation: "cross_validated_player_team_game_time_market_and_deterministic_odds_math"
     }), { expirationTtl: 604800 });
-    await appendActivity(env, { type: "nba_research", summary: "Completed four-pass NBA/FanDuel research with independent player-team, schedule, tip-time, injury and market audit plus deterministic odds conversion." });
+    await appendActivity(env, { type: "nba_research", summary: "Completed three-pass NBA/FanDuel research with cross-validated player-team, schedule, tip-time, injury and market checks plus deterministic odds conversion." });
     return report;
   } catch (error) {
     const name = String(error?.name || "Error").slice(0, 60);
