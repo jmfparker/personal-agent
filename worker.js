@@ -543,16 +543,23 @@ $("systemPanel").addEventListener("click",e=>{if(e.target===$("systemPanel"))$("
 $("briefing").addEventListener("click",async()=>{
   $("briefing").disabled=true;$("status").textContent="Researching NBA stats, injuries, schedules and FanDuel markets...";
   const el=document.createElement("div");el.className="msg assistant";el.textContent="Running live NBA research. This may take a little while...";$("messages").appendChild(el);
+  let researchStage="starting request";
   try{
-    const r=await fetch("/nba/research",{method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:"{}"});
-    const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not complete NBA research.");
+    researchStage="sending request to Aster";
+    const endpoint=new URL("/nba/research",window.location.origin).href;
+    const r=await fetch(endpoint,{method:"POST",cache:"no-store",credentials:"same-origin",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:"{}"});
+    researchStage="reading Aster response (HTTP "+r.status+")";
+    const responseText=await r.text();
+    let d;
+    try{d=JSON.parse(responseText);}catch(parseError){throw new Error("Aster returned non-JSON data: "+responseText.slice(0,180));}
+    if(!r.ok)throw new Error(d.error||"Could not complete NBA research.");
     const created=Date.parse(d?.briefing?.createdAt||"");
     const stamp=Number.isFinite(created)?new Date(created).toISOString():"time unavailable";
     const raw="NBA FanDuel research · "+stamp+"\\n\\n"+String(d?.briefing?.content||"");
     // Plain-text display keeps a successful report independent of citation URL parsing.
     el.textContent=raw;
     $("status").textContent="NBA research complete";
-  }catch(e){el.textContent="NBA research failed: "+e.message;$("status").textContent="Research failed";}
+  }catch(e){el.textContent="NBA research failed ["+researchStage+"]: "+e.message;$("status").textContent="Research failed";}
   finally{$("briefing").disabled=false;}
 });
 $("memory").addEventListener("click",openMemory);
