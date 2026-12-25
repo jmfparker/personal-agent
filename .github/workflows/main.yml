@@ -11,6 +11,9 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
 
 permissions:
   contents: read
@@ -34,6 +37,8 @@ jobs:
         run: node --check runtime.js
       - name: Check App Builder syntax
         run: node --check app-builder.js
+      - name: Check Dev Tools syntax
+        run: node --check devtools.js
       - name: Run resilience and cache tests
         run: node --test runtime.test.js
 
