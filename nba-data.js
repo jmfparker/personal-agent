@@ -81,3 +81,24 @@ export function rosterContainsPlayer(roster, fullName) {
   visit(roster);
   return names.some(name => normalizePlayerName(name) === target);
 }
+
+export function findRosterPlayerId(roster, fullName) {
+  const target = normalizePlayerName(fullName);
+  let found = null;
+  const visit = value => {
+    if (!value || typeof value !== "object" || found) return;
+    if (Array.isArray(value)) { for (const item of value) visit(item); return; }
+    const matches = ["fullName", "displayName", "name"].some(key =>
+      typeof value[key] === "string" && normalizePlayerName(value[key]) === target
+    );
+    if (matches) {
+      const id = value.id || value.athlete?.id || value.player?.id;
+      if (id) { found = String(id); return; }
+    }
+    for (const [key, child] of Object.entries(value)) {
+      if (key !== "links" && child && typeof child === "object") visit(child);
+    }
+  };
+  visit(roster);
+  return found;
+}
