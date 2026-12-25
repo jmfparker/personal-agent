@@ -90,6 +90,57 @@ async function runNbaResearch(env) {
     const date = now.toISOString().slice(0, 10);
     const stamp = now.toISOString();
     const headers = { "Content-Type": "application/json" };
+
+    // Deterministic schedule authority: fetch the official NBA CDN scoreboard.
+    // Research-model agreement is never allowed to override this source.
+    const easternDate = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit"
+    }).format(now);
+    const nbaDateKey = easternDate.replace(/-/g, "");
+    let officialSchedule = [];
+    let scheduleVerified = false;
+    let scheduleError = "";
+    try {
+      const scheduleResponse = await fetch(
+        "https://cdn.nba.com/static/json/liveData/scoreboard/scoreboard_" + nbaDateKey + ".json",
+        { headers: { "User-Agent": "Mozilla/5.0 AsterNBAResearch/1.0", "Accept": "application/json" }, signal: AbortSignal.timeout(9000) }
+      );
+      if (!scheduleResponse.ok) throw new Error("NBA scoreboard HTTP " + scheduleResponse.status);
+      const scheduleData = await scheduleResponse.json();
+      const games = scheduleData?.scoreboard?.games;
+      if (!Array.isArray(games)) throw new Error("NBA scoreboard response did not contain a games array");
+      officialSchedule = games.map(game => {
+        const tipMs = Date.parse(game.gameTimeUTC || "");
+        const statusCode = Number(game.gameStatus);
+        let status = "unknown";
+        if (statusCode === 3) status = "completed";
+        else if (statusCode === 2) status = "live";
+        else if (statusCode === 1 && Number.isFinite(tipMs) && tipMs > now.getTime()) status = "upcoming";
+        else if (statusCode === 1 && Number.isFinite(tipMs) && tipMs <= now.getTime()) status = "status_conflict";
+        return {
+          gameId: String(game.gameId || ""),
+          away: String(game.awayTeam?.teamTricode || "").toUpperCase(),
+          home: String(game.homeTeam?.teamTricode || "").toUpperCase(),
+          awayName: String(game.awayTeam?.teamName || ""),
+          homeName: String(game.homeTeam?.teamName || ""),
+          tipUtc: game.gameTimeUTC || null,
+          tipEastern: game.gameEt || null,
+          status,
+          statusCode
+        };
+      }).filter(game => game.away && game.home && game.tipUtc);
+      if (!officialSchedule.length) throw new Error("NBA scoreboard contained no usable games");
+      scheduleVerified = true;
+    } catch (error) {
+      scheduleError = String(error?.message || error).slice(0, 180);
+      officialSchedule = [];
+    }
+    const scheduleAuthority = scheduleVerified
+      ? "AUTHORITATIVE NBA CDN SCOREBOARD (fetched directly by Aster; do not override):\n" +
+        JSON.stringify({ fetchedAt: stamp, easternDate, games: officialSchedule })
+      : "AUTHORITATIVE NBA CDN SCOREBOARD UNAVAILABLE. Error: " + scheduleError +
+        ". Schedule cannot be verified; no betting picks may be recommended.";
+
     const searchPass = async (label, instructions, maxTokens = 2600) => {
       const prompt = [
         "You are conducting a focused live NBA research pass for " + date + ".",
@@ -123,7 +174,7 @@ async function runNbaResearch(env) {
     stage = "collect independent research";
     const passes = await Promise.all([
       searchPass("slate", [
-        "SLATE / OFFICIAL GAME SCHEDULE: Find every NBA game on " + date + " and the next 24 hours. For each, verify both teams, venue, scheduled tip in ET and UTC, and whether the game has already started or finished at the research timestamp. Use NBA.com schedule/game pages as primary evidence. Also gather team records, pace, offensive/defensive ratings and recent form. Explicitly label games already underway; never describe them as upcoming."
+        "SLATE / OFFICIAL GAME SCHEDULE: Find every NBA game on " + date + " and the next 24 hours. For each, verify both teams, venue, scheduled tip in ET and UTC, and whether the game has already started or finished at the research timestamp. Use NBA.com schedule/game pages as primary evidence. Also gather team records, pace, offensive/defensive ratings and recent form. Explicitly label games already underway; never describe them as upcoming." + "\n\n" + scheduleAuthority + "\nThe official CDN status/time is the controlling schedule truth. Research other NBA.com pages only as corroboration; if they conflict, report the conflict and exclude the game."
       ].join(" ")),
       searchPass("player", [
         "PLAYER / ROSTER / PROJECTION CONTEXT: Identify plausible props on today's remaining slate. For every candidate independently verify the player's CURRENT NBA team using NBA.com player profile, official roster or recent official transaction. Do not rely on historical team associations, fantasy pages or search snippets alone. Cross-check that the verified team is actually in the scheduled matchup. Gather current-season and recent game logs with sample sizes, minutes, role, usage, rates and opponent matchup. If team membership or matchup cannot be verified from an official source, mark the candidate FAIL / ineligible. Explicitly reject stale-roster mismatches such as a player assigned to a former team."
@@ -136,12 +187,13 @@ async function runNbaResearch(env) {
     stage = "final analysis from cross-validated evidence";
     const synthesisPrompt = [
       "You are Aster's senior NBA betting analyst. The following are research evidence and an independent fact-check. Treat every FAIL or missing verification as disqualifying. Current date: " + date + "; timestamp: " + stamp + ".",
+      "=== DETERMINISTIC OFFICIAL NBA SCHEDULE (CONTROLLING AUTHORITY) ===\n" + scheduleAuthority,
       "=== ORIGINAL SLATE / TEAM DOSSIER ===\n" + passes[0],
       "=== ORIGINAL PLAYER DOSSIER ===\n" + passes[1],
       "=== ORIGINAL INJURY / MARKET DOSSIER ===\n" + passes[2],
       "=== CROSS-CHECK REQUIREMENT ===\nThe three independent research passes must agree on player team, matchup, game date, future tip time, injury status and exact FanDuel market.",
       "=== INDEPENDENT VERIFICATION RULE ===\nUse the official roster/player-profile evidence from the player pass and the official schedule/injury/market evidence from the slate and availability passes as independent checks. Treat conflicts or missing evidence as FAIL.",
-      "HARD RULES: Only recommend candidates for whom all three research passes provide mutually consistent verification. If any pass says FAIL, mismatch, stale, unknown, not confirmed, already started, unavailable or missing, exclude that candidate. Never repair a failed candidate by guessing. The player's verified current team must be one of the two teams in the verified game. The official scheduled tip time must match the game and must still be in the future relative to the research timestamp. Never use a completed or in-progress game.",
+      "HARD RULES: The deterministic NBA CDN scoreboard above overrides all model-generated schedule claims. Only recommend a game that appears in that exact schedule with status=upcoming and tipUtc strictly later than the research timestamp. Games marked live, completed, status_conflict, missing, or unknown are disqualified. If the scoreboard fetch failed, recommend NO PICKS. Three research passes agreeing cannot override the scoreboard. Only recommend candidates for whom all three research passes provide mutually consistent player/team/market verification. Never repair a failed candidate by guessing. The player's verified current team must be one of the two teams in the exact official game. Never use a completed or in-progress game.",
       "ODDS MATH: American odds conversion is mandatory and must be exact: negative odds -X => 100*X/(X+100); positive odds +X => 100/(X+100). This is the break-even probability before accounting for vig. Never confuse odds-implied probability with estimated chance to win. The renderer will independently recalculate and correct the displayed implied probability from the American odds.",
       "VALUE: Do NOT invent a 70–80% probability from a player's average being above/below a line. Do not equate season average with probability of clearing a threshold. Estimate probability only if a transparent, defensible sample/model supports it; otherwise write 'true probability not reliably estimated; edge unclear'. Do not state a positive edge without a supportable projection. A candidate with negative or unclear value must not be ranked as a recommended pick. Fewer than three picks—or NO VERIFIED PICKS—is preferable to padding.",
       "Rank by estimated value only when the edge is defensible, not merely by probability of winning. Consider current minutes/role, usage, distribution of game logs, season and recent sample sizes, opponent, pace, injury replacements, rest and market price. Include the main failure mode.",
@@ -165,6 +217,43 @@ async function runNbaResearch(env) {
     }
     let reportText = String(finalData?.choices?.[0]?.message?.content || "").trim();
     if (!reportText) throw new Error("Final analysis returned an empty report.");
+
+    // Fail closed after synthesis too: strip any pick whose matchup is not
+    // explicitly present as an upcoming game in the deterministic NBA scoreboard.
+    const pickSections = reportText.split(/(?=^PICK\s+\d+\s*[—-])/im);
+    if (pickSections.length > 1) {
+      const intro = pickSections.shift();
+      const allowed = scheduleVerified ? officialSchedule.filter(game => game.status === "upcoming") : [];
+      const teamTokens = game => [game.away, game.home, game.awayName, game.homeName]
+        .filter(Boolean).map(value => value.toLowerCase());
+      const accepted = [];
+      for (const section of pickSections) {
+        const gameLine = (section.match(/^Game:\s*(.+)$/im) || [])[1] || "";
+        const matchupText = gameLine.toLowerCase();
+        const matchedGame = allowed.find(game => {
+          const tokens = teamTokens(game);
+          const awayMatch = tokens.some(token => token.length >= 3 && matchupText.includes(token));
+          const homeMatch = tokens.some(token => token.length >= 3 && matchupText.includes(token));
+          return awayMatch && homeMatch;
+        });
+        if (matchedGame) accepted.push(section);
+      }
+      if (accepted.length !== pickSections.length) {
+        reportText = intro + accepted.join("");
+        const rejected = pickSections.length - accepted.length;
+        if (!accepted.length) {
+          reportText = "NO VERIFIED PICKS. The final schedule safety check rejected " + rejected +
+            " candidate(s): their matchup could not be matched to an officially upcoming NBA game at " + stamp +
+            ". No pick is being recommended.\n\n" + reportText;
+        } else {
+          reportText += "\n\nSchedule safety check: " + rejected +
+            " candidate(s) were removed because their matchup was not verified as upcoming on the official NBA scoreboard.";
+        }
+      }
+    } else if (!scheduleVerified) {
+      reportText = "NO VERIFIED PICKS. Aster could not retrieve the authoritative NBA schedule, so it cannot safely confirm that any game is still upcoming.\n\n" + reportText;
+    }
+
 
     // Deterministically correct every displayed FanDuel implied probability from its American odds.
     // This prevents the model from confusing -188 (65.3%) with 35%, etc.
