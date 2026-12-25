@@ -167,3 +167,18 @@ export function calculateEmpiricalHitRate(games, propCategory, line, side, minSa
   const hits = values.filter(value => direction === "over" ? value > threshold : value < threshold).length;
   return { ok: true, sampleSize: values.length, hits, rate: hits / values.length, values };
 }
+
+export function marketCategoryMatches(category, text) {
+  const normalize = value => String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const key = normalize(category);
+  const aliases = {
+    points: ["points", "point", "pts"], rebounds: ["rebounds", "rebound", "reb"],
+    assists: ["assists", "assist", "ast"], blocks: ["blocks", "block", "blk"],
+    steals: ["steals", "steal", "stl"], threes: ["threes", "3pointers", "3pointer", "3pt", "3pm"],
+    pra: ["pra", "pointsreboundsassists"], pr: ["pr", "pointsrebounds"],
+    pa: ["pa", "pointsassists"], ra: ["ra", "reboundsassists"]
+  };
+  const allowed = aliases[key] || [key];
+  const haystack = normalize(text);
+  return Boolean(key) && allowed.some(alias => alias && haystack.includes(normalize(alias)));
+}
