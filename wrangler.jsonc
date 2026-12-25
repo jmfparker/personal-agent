@@ -12,5 +12,13 @@
       "binding": "ASTER_MEMORY",
       "id": "bcc190f3cbc54cb89dad7c1ed904274b"
     }
-  ]
+  ],
+  "previews": {
+    "kv_namespaces": [
+      {
+        "binding": "ASTER_MEMORY",
+        "id": "7c5d6ac31fca428699713b7aeb972cb4"
+      }
+    ]
+  }
 }
