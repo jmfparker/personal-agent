@@ -176,9 +176,12 @@ const $=id=>document.getElementById(id);
 let token=sessionStorage.getItem("aster_access")||"";
 let history=[];
 function save(){localStorage.setItem("aster_chat",JSON.stringify(history.slice(-40)));}
+let authAttempt=0;
 async function loadHistory(){
- try{const r=await fetch("/history",{headers:{"Authorization":"Bearer "+token}});const d=await r.json();if(r.status===401){sessionStorage.removeItem("aster_access");token="";$("login").style.display="flex";return;}if(!r.ok)throw new Error(d.error||"Could not load saved chat.");history=Array.isArray(d.messages)?d.messages:[];save();draw();$("status").textContent="Saved conversation loaded";}
- catch(e){$("status").textContent="Could not load saved conversation";}
+ const attempt=++authAttempt;
+ const requestToken=token;
+ try{const r=await fetch("/history",{headers:{"Authorization":"Bearer "+requestToken,"Cache-Control":"no-store"}});const d=await r.json();if(attempt!==authAttempt||requestToken!==token)return;if(r.status===401){sessionStorage.removeItem("aster_access");token="";$("login").style.display="flex";$("error").textContent="Access was rejected. Please try again.";return;}if(!r.ok)throw new Error(d.error||"Could not load saved chat.");history=Array.isArray(d.messages)?d.messages:[];save();draw();$("login").style.display="none";$("error").textContent="";$("status").textContent="Saved conversation loaded";}
+ catch(e){if(attempt===authAttempt){$("status").textContent="Could not load saved conversation";}}
 }
 function draw(){
 $("messages").innerHTML="";
