@@ -206,7 +206,7 @@ export default {
       const systemContent = SYSTEM_PROMPT + (profile ? "\\n\\nLong-term memory profile (user-editable):\\n" + profile : "");
       const modelMessages = [{ role: "system", content: systemContent }, ...context];
       const latestUserMessage = body.message.trim();
-      const requiresSearch = /\\b(latest|current|today|tonight|yesterday|this week|this month|recent|news|research|sources?|look up|search the web|on the internet|as of now|right now|2026)\\b/i.test(latestUserMessage);
+      const requiresSearch = /\b(latest|current|today|tonight|yesterday|this week|this month|recent|news|research|sources?|look up|search the web|on the internet|as of now|right now|2026)\b/i.test(latestUserMessage);
       const tools = [{
         type: "function",
         function: {
