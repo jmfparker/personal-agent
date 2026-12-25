@@ -81,8 +81,7 @@ async function readWorkspaceContext(env) {
 }
 
 
-// Multi-pass NBA research: independently investigate the slate, player projections, and live market/news,
-// then synthesize only picks whose FanDuel market and price can be verified.
+// Multi-pass NBA research with an independent candidate audit and deterministic odds math.
 async function runNbaResearch(env) {
   let stage = "prepare research";
   try {
@@ -91,24 +90,23 @@ async function runNbaResearch(env) {
     const date = now.toISOString().slice(0, 10);
     const stamp = now.toISOString();
     const headers = { "Content-Type": "application/json" };
-    const searchPass = async (label, instructions) => {
+    const searchPass = async (label, instructions, maxTokens = 2600) => {
       const prompt = [
-        "You are conducting one focused part of a live NBA betting research dossier for " + date + ".",
+        "You are conducting a focused live NBA research pass for " + date + ".",
         instructions,
-        "Use current web search, not memory. Prefer primary/official sources (NBA, team injury reports, official stats) and reputable live odds sources. Record exact source URLs and what each source actually establishes. Distinguish confirmed facts from projections, stale reports, and unverified claims. Do not recommend bets or invent missing data.",
-        "Return a concise evidence dossier with: findings, exact data and timestamps where available, unresolved gaps, and descriptive source links. Maximum 1,500 words.",
-        "Current timestamp: " + stamp
+        "Search the live web. Prefer NBA.com, official team sites and official NBA injury reports for schedule, team membership and availability. Use reputable current odds sources for sportsbook markets. Record exact URLs, publication/update times, and what each source actually establishes. Distinguish verified facts from projections and stale information. Never fill gaps by guessing.",
+        "Return concise findings, unresolved gaps, exact timestamps, and descriptive source links. Maximum 1,500 words.",
+        "Research timestamp: " + stamp
       ].join("\n\n");
       const response = await groqRequest(env, {
-        method: "POST",
-        headers,
+        method: "POST", headers,
         body: JSON.stringify({
           model: MODEL,
           messages: [{ role: "user", content: prompt }],
           tools: [{ type: "browser_search" }],
           tool_choice: "required",
           reasoning_effort: "low",
-          max_completion_tokens: 2600,
+          max_completion_tokens: maxTokens,
           stream: false
         })
       }, { operation: "nba_research_" + label });
@@ -125,35 +123,65 @@ async function runNbaResearch(env) {
     stage = "collect independent research";
     const passes = await Promise.all([
       searchPass("slate", [
-        "SLATE / TEAM CONTEXT: Find today's and the next 24 hours' NBA games, tip times and time zones; current standings and team records; team pace, offensive/defensive ratings, recent form, rest days, travel and back-to-back context. Identify matchup-level advantages and cite current sources."
+        "SLATE / OFFICIAL GAME SCHEDULE: Find every NBA game on " + date + " and the next 24 hours. For each, verify both teams, venue, scheduled tip in ET and UTC, and whether the game has already started or finished at the research timestamp. Use NBA.com schedule/game pages as primary evidence. Also gather team records, pace, offensive/defensive ratings and recent form. Explicitly label games already underway; never describe them as upcoming."
       ].join(" ")),
       searchPass("player", [
-        "PLAYER / PROJECTION CONTEXT: Find likely relevant player props for the current slate. Research season and recent game logs, minutes and role trends, usage, true shooting, rebound and assist rates, opponent positional tendencies, pace and matchup context. Use actual sample sizes and dates; distinguish season rates from recent splits. Cite sources."
+        "PLAYER / ROSTER / PROJECTION CONTEXT: For plausible props on today's remaining slate, verify each player's CURRENT NBA team using NBA.com player profile, official roster or recent official transaction. Do not rely on historical team associations, fantasy pages or search snippets alone. Gather current-season and recent game logs with sample sizes, minutes, role, usage, rates and opponent matchup. If a player's current team cannot be confirmed, mark them ineligible. Flag any mismatch between player team and scheduled game."
       ].join(" ")),
       searchPass("availability", [
-        "INJURIES / MARKET VERIFICATION: Find the latest official injury reports, player status designations, expected starters and lineup news. Then investigate current FanDuel NBA player-prop markets and exact lines/American odds. Prefer direct FanDuel listings; if inaccessible, use a reputable odds source only when it explicitly identifies FanDuel and gives a current timestamp. State clearly which prices are not verified."
+        "INJURIES / LIVE MARKET: Find the latest official NBA injury report and expected lineups for remaining games; include report update time and each candidate's current status. Find exact current FanDuel player prop market, line and American odds. Prefer FanDuel directly; otherwise use a reputable odds board only if it explicitly labels the book FanDuel and provides a current update timestamp. Do not substitute another book's line. Record whether the market is still open and whether the game has started."
       ].join(" "))
     ]);
 
-    stage = "rank evidence and verify candidate picks";
+    stage = "generate provisional candidates";
+    const candidatePrompt = [
+      "You are a conservative NBA betting analyst. Current timestamp: " + stamp + ". Identify up to FIVE provisional FanDuel player-prop candidates from the evidence below. This is a candidate list, NOT the final report.",
+      "=== OFFICIAL SLATE ===\n" + passes[0],
+      "=== CURRENT PLAYER TEAM / STATS ===\n" + passes[1],
+      "=== INJURY / FAN DUEL MARKET ===\n" + passes[2],
+      "For every candidate provide exact player, current team, opponent, game date, tip time with timezone, market and line, FanDuel American odds, season/recent sample stats, injury status, and source links. Only candidates with explicit evidence for each field. Do not estimate probabilities yet. Exclude games that have already started, players whose team is uncertain, and any market not explicitly identified as FanDuel. Return 'NO CANDIDATES' if necessary."
+    ].join("\n\n");
+    const provisionalResponse = await groqRequest(env, {
+      method: "POST", headers,
+      body: JSON.stringify({
+        model: MODEL,
+        messages: [{ role: "user", content: candidatePrompt }],
+        reasoning_effort: "low",
+        max_completion_tokens: 2600,
+        stream: false
+      })
+    }, { operation: "nba_research_candidates" });
+    const provisionalData = await provisionalResponse.json().catch(() => ({}));
+    if (!provisionalResponse.ok) {
+      const msg = String(provisionalData?.error?.message || provisionalData?.message || "Unknown provider error").replace(/[\r\n]+/g, " ").slice(0, 260);
+      throw new Error("Candidate generation failed: Groq HTTP " + provisionalResponse.status + ": " + msg);
+    }
+    const candidates = String(provisionalData?.choices?.[0]?.message?.content || "").trim();
+    if (!candidates) throw new Error("Candidate generation returned no candidates.");
+
+    stage = "independently audit candidates";
+    const audit = await searchPass("candidate_audit", [
+      "INDEPENDENT FACT-CHECK — do not trust the candidate dossier as fact. Research each proposed player and matchup independently using live web search. Candidate list:\n" + candidates.slice(0, 8000),
+      "For EACH candidate verify all of the following independently: (1) player is currently on the named team, using NBA.com player profile/current roster or official transaction; (2) official NBA schedule has that exact player-team matchup on the stated date; (3) actual scheduled tip time and timezone; (4) at current timestamp the game has NOT started; (5) the exact prop market/line and American odds are currently listed by FanDuel, or by an odds board explicitly labeling FanDuel with a fresh timestamp; (6) current injury status from latest official NBA injury report; (7) supporting statistics refer to that player's current-season data and accurately stated sample. Explicitly reject Towns/team or other stale-roster mismatches. Do not infer anything. For every field cite the source URL and timestamp. Mark each candidate PASS or FAIL and list the exact failed checks. A missing check is FAIL, not assumed true. Also identify any candidate whose own estimated value is negative or unsupported. Search official NBA.com schedule, player pages/rosters and NBA injury reports first."
+    ].join("\n\n"), 3000);
+
+    stage = "final analysis from audited evidence";
     const synthesisPrompt = [
-      "You are Aster's senior NBA betting analyst. Use ONLY the research dossier below, and conduct a careful final synthesis. Current date: " + date + "; current timestamp: " + stamp + ".",
-      "Goal: identify up to THREE strongest individual NBA bets for FanDuel, ranked by estimated betting value and confidence—not by likelihood to win alone.",
-      "RESEARCH DOSSIER:",
-      "=== SLATE AND TEAM CONTEXT ===\n" + passes[0],
-      "=== PLAYER AND MATCHUP DATA ===\n" + passes[1],
-      "=== INJURIES, LINEUPS AND FAN DUEL MARKETS ===\n" + passes[2],
-      "For every candidate, cross-check that the game is on the current slate, player availability and role are current, supporting stats match the cited dates/sample, and the exact market/line/American odds are explicitly confirmed as FanDuel. Never infer a FanDuel line from another sportsbook. If the direct FanDuel market cannot be verified, exclude it rather than presenting it as available.",
-      "For each qualifying pick, estimate a reasonable probability range from the evidence, compare it with the odds-implied probability, and state the estimated edge only when the evidence genuinely supports it. Do not fabricate model precision or claim a positive edge without support. Correct implied probability: negative American odds = abs(odds)/(abs(odds)+100); positive odds = 100/(odds+100). Label estimates as estimates, not facts.",
-      "Consider minutes/role, usage, recent and season performance, opponent tendencies, pace, team defensive/offensive context, injuries and replacement effects, rest/travel/back-to-backs, likely game script, and market price. Explain the strongest reasons and the main way each bet could fail.",
-      "Be strict: fewer than three picks is fine; NO VERIFIED PICKS is the correct answer if the market, line, availability, or evidence is insufficient. Do not fill a quota. No parlays, stake sizing, guarantees, certainty claims, or pressure to bet.",
-      "Write a human-readable report under 700 words. No tables, citation tokens, footnote codes, or dense stat dumps. Format each pick exactly as: 'PICK 1 — Player — Over/Under X.X [market]'; 'Game: Away at Home · tip time and timezone'; 'FanDuel: [American odds] · [implied probability]'; 'Why: two short plain-English sentences with the most relevant verified stats and matchup'; 'Value: estimated probability/range versus implied probability, or say edge is unclear'; 'Risk: one sentence with the key injury/minutes/matchup uncertainty'. Separate picks with '---'. Add a short 'Why these are ranked this way' section. Put descriptive source links at the end, grouped by pick or research category. No raw URLs without descriptive labels. If the evidence does not support an estimate, say so.",
-      "Do not claim a source proves something it does not. Mention when a source is delayed, blocked, or not independently verified. State the research timestamp and remind the user that lines and availability can change before placing a bet."
+      "You are Aster's senior NBA betting analyst. The following are research evidence and an independent fact-check. Treat every FAIL or missing verification as disqualifying. Current date: " + date + "; timestamp: " + stamp + ".",
+      "=== ORIGINAL SLATE / TEAM DOSSIER ===\n" + passes[0],
+      "=== ORIGINAL PLAYER DOSSIER ===\n" + passes[1],
+      "=== ORIGINAL INJURY / MARKET DOSSIER ===\n" + passes[2],
+      "=== PROVISIONAL CANDIDATES ===\n" + candidates,
+      "=== INDEPENDENT AUDIT — HIGHEST PRIORITY ===\n" + audit,
+      "HARD RULES: Only recommend candidates explicitly marked PASS by the independent audit. If any audit says FAIL, mismatch, stale, unknown, not confirmed, already started, unavailable or missing, exclude that candidate. Never repair a failed candidate by guessing. The player's verified current team must be one of the two teams in the verified game. The official scheduled tip time must match the game and must still be in the future relative to the research timestamp. Never use a completed or in-progress game.",
+      "ODDS MATH: American odds conversion is mandatory and must be exact: negative odds -X => 100*X/(X+100); positive odds +X => 100/(X+100). This is the break-even probability before accounting for vig. Never confuse odds-implied probability with estimated chance to win. The renderer will independently recalculate and correct the displayed implied probability from the American odds.",
+      "VALUE: Do NOT invent a 70–80% probability from a player's average being above/below a line. Do not equate season average with probability of clearing a threshold. Estimate probability only if a transparent, defensible sample/model supports it; otherwise write 'true probability not reliably estimated; edge unclear'. Do not state a positive edge without a supportable projection. A candidate with negative or unclear value must not be ranked as a recommended pick. Fewer than three picks—or NO VERIFIED PICKS—is preferable to padding.",
+      "Rank by estimated value only when the edge is defensible, not merely by probability of winning. Consider current minutes/role, usage, distribution of game logs, season and recent sample sizes, opponent, pace, injury replacements, rest and market price. Include the main failure mode.",
+      "Write under 700 words, conversational and readable, no tables. Each pick format: 'PICK 1 — Player — Over/Under X.X [market]'; 'Game: Away at Home · tip time and timezone'; 'FanDuel: [American odds] · [break-even probability]'; 'Why: two short sentences with verified stats'; 'Value: defensible estimated probability versus break-even probability, or edge unclear'; 'Risk: one sentence'. Then explain ranking. Add descriptive source links at end. State research timestamp and warn lines/status can change. No parlays, staking, guarantees or pressure to bet."
     ].join("\n\n");
 
     const finalResponse = await groqRequest(env, {
-      method: "POST",
-      headers,
+      method: "POST", headers,
       body: JSON.stringify({
         model: MODEL,
         messages: [{ role: "user", content: synthesisPrompt }],
@@ -167,17 +195,28 @@ async function runNbaResearch(env) {
       const msg = String(finalData?.error?.message || finalData?.message || "Unknown provider error").replace(/[\r\n]+/g, " ").slice(0, 260);
       throw new Error("Final analysis failed: Groq HTTP " + finalResponse.status + ": " + msg);
     }
-    const reportText = String(finalData?.choices?.[0]?.message?.content || "").trim();
+    let reportText = String(finalData?.choices?.[0]?.message?.content || "").trim();
     if (!reportText) throw new Error("Final analysis returned an empty report.");
 
+    // Deterministically correct every displayed FanDuel implied probability from its American odds.
+    // This prevents the model from confusing -188 (65.3%) with 35%, etc.
+    const oddsPattern = /(FanDuel:\s*)([+-]\s?\d{2,5})(\s*[·|,]\s*)(?:break-even\s*)?(?:implied\s*)?(?:probability\s*)?(?:≈\s*)?(\d{1,3}(?:\.\d+)?)\s*%/gi;
+    reportText = reportText.replace(oddsPattern, (full, prefix, rawOdds) => {
+      const odds = Number(String(rawOdds).replace(/\s/g, ""));
+      if (!Number.isFinite(odds) || odds === 0) return full;
+      const implied = odds < 0 ? (Math.abs(odds) / (Math.abs(odds) + 100)) * 100 : (100 / (odds + 100)) * 100;
+      return prefix + (odds > 0 ? "+" : "") + odds + " · " + implied.toFixed(1) + "% break-even";
+    });
+
     stage = "save research report";
-    const report = { content: reportText, createdAt: new Date().toISOString(), date, researchPasses: 3, method: "multi_pass_live_research" };
+    const report = { content: reportText, createdAt: new Date().toISOString(), date, researchPasses: 4, method: "multi_pass_live_research_with_independent_audit" };
     await env.ASTER_MEMORY.put("nba-pick:latest", JSON.stringify(report), { expirationTtl: 604800 });
     await env.ASTER_MEMORY.put("nba-pick:status", JSON.stringify({
       status: "success", createdAt: report.createdAt, source: "on_demand",
-      picksRequested: 3, researchPasses: 3, providerApi: "chat_completions"
+      picksRequested: 3, researchPasses: 4, providerApi: "chat_completions",
+      validation: "independent_player_team_game_time_market_audit_and_deterministic_odds_math"
     }), { expirationTtl: 604800 });
-    await appendActivity(env, { type: "nba_research", summary: "Completed multi-pass NBA/FanDuel research: slate, player analytics, injury/lineup and market verification." });
+    await appendActivity(env, { type: "nba_research", summary: "Completed four-pass NBA/FanDuel research with independent player-team, schedule, tip-time, injury and market audit plus deterministic odds conversion." });
     return report;
   } catch (error) {
     const name = String(error?.name || "Error").slice(0, 60);
@@ -185,7 +224,6 @@ async function runNbaResearch(env) {
     throw new Error("NBA research [" + stage + "; " + name + "]: " + message);
   }
 }
-
 async function searchPublicWeb(query) {
   try {
     const endpoint = "https://lite.duckduckgo.com/lite/?q=" + encodeURIComponent(query);
