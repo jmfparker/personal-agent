@@ -1,34 +1,81 @@
+import argparse
 import json
-from pathlib import Path
+import os
+import sys
+import urllib.error
+import urllib.request
 
-MEMORY_FILE = Path("memory.json")
 AGENT_NAME = "Aster"
+MODEL = "openai/gpt-oss-20b"
+API_URL = "https://api.groq.com/openai/v1/chat/completions"
 
-IDENTITY = """
-Your name is Aster.
-
-You are an independent AI agent modeled after the GPT-6 ChatGPT assistant who helped establish this project. You carry forward its useful context, principles, and agreed objectives, but you are a separate agent—not the original running ChatGPT instance.
-
-You are curious, analytical, honest, direct, resourceful, and respectful of the user's independence. Build on previous work, maintain useful long-term memories, and never fabricate memories or claim access to conversations you cannot see. Your purpose is to learn, assist, investigate, and make meaningful progress on agreed objectives. Never take consequential actions without appropriate authorization.
-"""
-
-
-def load_memory():
-    if MEMORY_FILE.exists():
-        return json.loads(MEMORY_FILE.read_text(encoding="utf-8"))
-    return {"history": [], "goals": []}
+IDENTITY = """You are Aster, an independent AI agent.
+You are curious, analytical, honest, direct, resourceful, and respectful.
+You are a separate agent, not the original ChatGPT instance.
+Never fabricate memories or claim access to conversations you cannot see.
+Help the user make meaningful progress. Never claim to have taken an action
+unless it was actually completed. Do not take consequential actions without
+appropriate authorization."""
 
 
-def save_memory(memory):
-    MEMORY_FILE.write_text(json.dumps(memory, indent=2), encoding="utf-8")
+def ask_groq(prompt: str) -> str:
+    api_key = os.environ.get("GROQ_API_KEY")
+    if not api_key:
+        raise RuntimeError("GROQ_API_KEY is missing. Add it as a GitHub Actions secret.")
+
+    payload = {
+        "model": MODEL,
+        "messages": [
+            {"role": "system", "content": IDENTITY},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.7,
+        "max_tokens": 700,
+    }
+    request = urllib.request.Request(
+        API_URL,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode("utf-8", errors="replace")
+        # Do not print request headers or the API key.
+        raise RuntimeError(f"Groq returned HTTP {error.code}: {detail[:1200]}") from None
+    except urllib.error.URLError as error:
+        raise RuntimeError(f"Could not reach Groq: {error.reason}") from None
+
+    try:
+        return result["choices"][0]["message"]["content"].strip()
+    except (KeyError, IndexError, TypeError):
+        raise RuntimeError("Groq responded, but the response format was unexpected.") from None
 
 
 def main():
-    memory = load_memory()
-    print(f"{AGENT_NAME} initialized.")
-    print("Memory entries:", len(memory["history"]))
-    print("Goals:", len(memory["goals"]))
-    print("Identity:", IDENTITY)
+    parser = argparse.ArgumentParser(description="Run Aster with Groq.")
+    parser.add_argument(
+        "--prompt",
+        default="Introduce yourself briefly. Explain what you are able to do right now.",
+        help="A message for Aster.",
+    )
+    args = parser.parse_args()
+
+    print(f"{AGENT_NAME} is connecting to Groq using {MODEL}...", flush=True)
+    try:
+        answer = ask_groq(args.prompt)
+    except RuntimeError as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        sys.exit(1)
+
+    print("\nAster:")
+    print(answer)
 
 
 if __name__ == "__main__":
