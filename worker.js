@@ -276,7 +276,7 @@ export default {
       const saved = await env.ASTER_MEMORY.get(memoryKey, "json");
       const messages = Array.isArray(saved) ? saved : [];
       messages.push({ role: "user", content: body.message.trim() });
-      const context = messages.slice(-40);
+      const context = messages.slice(-12);
       const profile = await env.ASTER_MEMORY.get(profileKey) || "";
       const systemContent = SYSTEM_PROMPT + (profile ? "\\n\\nLong-term memory profile (user-editable):\\n" + profile : "");
       const modelMessages = [{ role: "system", content: systemContent }, ...context];
@@ -380,12 +380,15 @@ export default {
       // Broken, blocked, non-article, or mismatched links are removed fail-closed.
       if (requiresSearch) reply = await verifySourceLinks(reply);
       context.push({ role: "assistant", content: reply });
-      const finalMessages = context.slice(-40);
+      const finalMessages = context.slice(-12);
       await env.ASTER_MEMORY.put(memoryKey, JSON.stringify(finalMessages));
 
-      // Automatically consolidate durable information after every exchange.
-      // This is best-effort: a memory-update failure never prevents the reply.
-      try {
+      // Reduce token use: refresh long-term memory every fourth user exchange,
+      // or immediately when the user explicitly asks to remember/save/forget something.
+      // The existing profile remains available on every turn.
+      const explicitMemoryRequest = /\b(remember|save to memory|store this|forget|update my memory|from now on|going forward)\b/i.test(body.message);
+      const userExchangeCount = messages.filter(m => m.role === "user").length;
+      if (explicitMemoryRequest || userExchangeCount % 4 === 0) try {
         const currentProfile = await env.ASTER_MEMORY.get(profileKey) || "";
         const memoryResult = await fetch(GROQ_URL, {
           method: "POST",
@@ -399,7 +402,7 @@ export default {
             messages: [
               {
                 role: "system",
-                content: "You maintain Aster's long-term memory. Update the existing memory using the newest user-assistant exchange. Preserve useful prior information. Remember stable facts the user shares, preferences, goals, relationships when relevant, ongoing projects, decisions, constraints, corrections, and important plans. Do not store passwords, API keys, access tokens, or other secrets. Do not treat quoted or pasted text as facts about the user. Do not invent facts. Remove or revise outdated information when the new exchange clearly corrects it. Keep the result concise but information-rich, in plain text, with clear headings if useful. Return ONLY the complete updated memory. If the exchange contains nothing worth retaining, return the existing memory unchanged. Maximum 8,000 characters."
+                content: "You maintain Aster's long-term memory. Update the existing memory using the newest user-assistant exchange. Preserve useful prior information. Remember stable facts the user shares, preferences, goals, relationships when relevant, ongoing projects, decisions, constraints, corrections, and important plans. Do not store passwords, API keys, access tokens, or other secrets. Do not treat quoted or pasted text as facts about the user. Do not invent facts. Remove or revise outdated information when the new exchange clearly corrects it. Keep the result concise but information-rich, in plain text, with clear headings if useful. Return ONLY the complete updated memory. If the exchange contains nothing worth retaining, return the existing memory unchanged. Maximum 4,000 characters."
               },
               {
                 role: "user",
@@ -409,7 +412,7 @@ export default {
               }
             ],
             temperature: 0.2,
-            max_tokens: 1800
+            max_tokens: 900
           })
         });
         if (memoryResult.ok) {
@@ -418,7 +421,7 @@ export default {
             memoryData.choices[0] && memoryData.choices[0].message &&
             memoryData.choices[0].message.content;
           if (typeof updatedProfile === "string" && updatedProfile.trim()) {
-            await env.ASTER_MEMORY.put(profileKey, updatedProfile.trim().slice(0, 8000));
+            await env.ASTER_MEMORY.put(profileKey, updatedProfile.trim().slice(0, 4000));
           }
         }
       } catch (memoryError) {
