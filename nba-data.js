@@ -102,3 +102,35 @@ export function findRosterPlayerId(roster, fullName) {
   visit(roster);
   return found;
 }
+
+export function extractRecentGameLog(data, limit = 15) {
+  const labels = Array.isArray(data?.labels) ? data.labels : [];
+  const eventMap = data?.events && typeof data.events === "object" ? data.events : {};
+  const rows = [];
+  const seen = new Set();
+  for (const season of Array.isArray(data?.seasonTypes) ? data.seasonTypes : []) {
+    if (/preseason/i.test(String(season?.displayName || ""))) continue;
+    for (const category of Array.isArray(season?.categories) ? season.categories : []) {
+      for (const row of Array.isArray(category?.events) ? category.events : []) {
+        const eventId = String(row?.eventId || "");
+        const meta = eventMap[eventId];
+        const date = meta?.gameDate || meta?.date || "";
+        if (!eventId || seen.has(eventId) || !date || !Array.isArray(row?.stats)) continue;
+        const stats = {};
+        for (let i = 0; i < Math.min(labels.length, row.stats.length); i++) {
+          stats[String(labels[i])] = row.stats[i];
+        }
+        if (!Object.keys(stats).length) continue;
+        seen.add(eventId);
+        rows.push({
+          eventId,
+          date,
+          opponent: meta?.opponent?.abbreviation || meta?.opponent?.displayName || null,
+          result: meta?.gameResult || null,
+          stats
+        });
+      }
+    }
+  }
+  return rows.sort((a, b) => Date.parse(b.date) - Date.parse(a.date)).slice(0, Math.max(1, Math.min(30, limit)));
+}
