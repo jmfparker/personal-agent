@@ -252,7 +252,7 @@ function renderTasks(){
   row.append(check,label,plan,work,del);list.appendChild(row);
   const autoLine=document.createElement("label");autoLine.style.cssText="display:flex;align-items:center;gap:8px;margin:0 0 8px 28px;font-size:13px;color:#b8c1ce";
   const autoBox=document.createElement("input");autoBox.type="checkbox";autoBox.checked=!!task.autoRun;autoBox.disabled=!!task.done||!Array.isArray(task.steps)||!task.steps.some(step=>!step.done);autoBox.addEventListener("change",()=>updateTask(task.id,{autoRun:autoBox.checked}));
-  const autoText=document.createElement("span");autoText.textContent="Auto-work daily (Aster runs this task during its daily scheduled check)";
+  const autoText=document.createElement("span");autoText.textContent="Auto-work every 6 hours (Aster checks this task at each scheduled run)";
   autoLine.append(autoBox,autoText);list.appendChild(autoLine);
   if(task.lastRun){const output=document.createElement("div");output.style.cssText="margin:0 0 8px 28px;padding:10px 12px;border-left:2px solid #3c9b68;background:#14251d;border-radius:8px;color:#d8e9dd;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere";const heading=document.createElement("strong");heading.textContent="Aster's latest work · "+new Date(task.lastRunAt||Date.now()).toLocaleString();output.appendChild(heading);output.appendChild(document.createTextNode("\\n"+task.lastRun));list.appendChild(output);}
   if(Array.isArray(task.steps)&&task.steps.length){
@@ -339,31 +339,36 @@ export default {
   async scheduled(controller, env, ctx) {
     ctx.waitUntil((async () => {
       if (!env.GROQ_API_KEY || !env.ASTER_MEMORY) return;
-      const messages = [
-        { role: "system", content: "You are Aster, an independent research assistant. Prepare a concise daily briefing of the three most significant AI developments reported in the last 24 hours. Use web search. Prioritize primary sources and reputable original reporting. For each item provide a headline, 2-3 sentence factual summary, publication date, and a direct clickable Markdown link to the original article or announcement. Never invent facts, dates, or URLs. If there are fewer than three well-supported stories, include fewer. Clearly state when a detail cannot be verified. Keep the entire briefing under 700 words." },
-        { role: "user", content: "Research today's most significant AI news and produce the daily briefing. Today's date: " + new Date().toISOString().slice(0,10) }
-      ];
-      try {
-        const response = await groqRequest(env, {
-          method: "POST",
-          headers: { "Authorization": "Bearer " + env.GROQ_API_KEY, "Content-Type": "application/json", "User-Agent": "AsterPersonalAgent/0.6" },
-          body: JSON.stringify({ model: MODEL, messages, tools: [{ type: "browser_search" }], tool_choice: "required", reasoning_effort: "low", max_completion_tokens: 1800, temperature: 1 })
-        });
-        if (!response.ok) {
-          await env.ASTER_MEMORY.put("briefing:status", JSON.stringify({ status: "error", message: "The scheduled research run could not complete (HTTP " + response.status + ").", createdAt: new Date().toISOString() }));
-          return;
+      // Keep the daily briefing once per day; task checks run on every six-hour trigger.
+      if (new Date(controller.scheduledTime).getUTCHours() === 15) {
+        const messages = [
+          { role: "system", content: "You are Aster, an independent research assistant. Prepare a concise daily briefing of the three most significant AI developments reported in the last 24 hours. Use web search. Prioritize primary sources and reputable original reporting. For each item provide a headline, 2-3 sentence factual summary, publication date, and a direct clickable Markdown link to the original article or announcement. Never invent facts, dates, or URLs. If there are fewer than three well-supported stories, include fewer. Clearly state when a detail cannot be verified. Keep the entire briefing under 700 words." },
+          { role: "user", content: "Research today's most significant AI news and produce the daily briefing. Today's date: " + new Date().toISOString().slice(0,10) }
+        ];
+        try {
+          const response = await groqRequest(env, {
+            method: "POST",
+            headers: { "Authorization": "Bearer " + env.GROQ_API_KEY, "Content-Type": "application/json", "User-Agent": "AsterPersonalAgent/0.6" },
+            body: JSON.stringify({ model: MODEL, messages, tools: [{ type: "browser_search" }], tool_choice: "required", reasoning_effort: "low", max_completion_tokens: 1800, temperature: 1 })
+          });
+          if (!response.ok) {
+            await env.ASTER_MEMORY.put("briefing:status", JSON.stringify({ status: "error", message: "The scheduled research run could not complete (HTTP " + response.status + ").", createdAt: new Date().toISOString() }));
+            return;
+          }
+          const data = await response.json();
+          const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+          if (typeof content === "string" && content.trim()) {
+            await env.ASTER_MEMORY.put("briefing:latest", JSON.stringify({ content: content.trim(), createdAt: new Date().toISOString() }));
+            await env.ASTER_MEMORY.put("briefing:status", JSON.stringify({ status: "success", createdAt: new Date().toISOString() }));
+          }
+        } catch (error) {
+          await env.ASTER_MEMORY.put("briefing:status", JSON.stringify({ status: "error", message: "The scheduled research run failed.", createdAt: new Date().toISOString() }));
         }
-        const data = await response.json();
-        const content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-        if (typeof content === "string" && content.trim()) {
-          await env.ASTER_MEMORY.put("briefing:latest", JSON.stringify({ content: content.trim(), createdAt: new Date().toISOString() }));
-          await env.ASTER_MEMORY.put("briefing:status", JSON.stringify({ status: "success", createdAt: new Date().toISOString() }));
-        }
-      } catch (error) {
-        await env.ASTER_MEMORY.put("briefing:status", JSON.stringify({ status: "error", message: "The scheduled research run failed.", createdAt: new Date().toISOString() }));
+  
+  
       }
 
-      // Process one explicitly opted-in task per daily run to control cost and execution time.
+      // Process one explicitly opted-in task per scheduled run to control cost and execution time.
       try {
         const tasks = await env.ASTER_MEMORY.get("tasks:main", "json") || [];
         const eligible = tasks.filter(task => task.autoRun === true && !task.done && Array.isArray(task.steps) && task.steps.some(step => !step.done));
