@@ -325,8 +325,16 @@ export default {
           result = await upstream.json();
           if (upstream.ok) break;
           const errorCode = result && result.error && result.error.code;
+          if (upstream.status === 429) {
+            const detail = result && result.error && result.error.message || "";
+            const wait = detail.match(/try again in ([^.]+)\./i);
+            const retryText = wait ? wait[1].trim() : "a little while";
+            return Response.json({
+              error: "Aster is temporarily out of AI capacity because Groq's usage limit has been reached. Your conversation and saved memory are safe. Please try again in " + retryText + "."
+            }, { status: 429 });
+          }
           if (upstream.status !== 400 || errorCode !== "tool_use_failed" || attempt === 2) {
-            return Response.json({ error: "Groq request failed (HTTP " + upstream.status + "): " + JSON.stringify(result && result.error ? result.error : result).slice(0, 1200) }, { status: 502 });
+            return Response.json({ error: "Aster couldn't complete that request right now (upstream HTTP " + upstream.status + "). Please try again shortly." }, { status: 502 });
           }
         }
         const assistantMessage = result && result.choices && result.choices[0] && result.choices[0].message;
@@ -369,6 +377,11 @@ export default {
             max_tokens: 900
           })
         });
+        if (finalAttempt.status === 429) {
+          return Response.json({
+            error: "Aster is temporarily out of AI capacity because Groq's usage limit has been reached. Your conversation and saved memory are safe. Please try again later."
+          }, { status: 429 });
+        }
         if (finalAttempt.ok) {
           const finalData = await finalAttempt.json();
           reply = finalData && finalData.choices && finalData.choices[0] &&
