@@ -234,24 +234,34 @@ export default {
       }];
       let reply = "";
       for (let turn = 0; turn < 4; turn++) {
-        const upstream = await fetch(GROQ_URL, {
-          method: "POST",
-          headers: {
-            "Authorization": "Bearer " + env.GROQ_API_KEY,
-            "Content-Type": "application/json",
-            "User-Agent": "AsterPersonalAgent/0.5"
-          },
-          body: JSON.stringify({
-            model: MODEL,
-            messages: modelMessages,
-            tools,
-            tool_choice: requiresSearch ? "required" : "auto",
-            temperature: 0.7,
-            max_tokens: 900
-          })
-        });
-        const result = await upstream.json();
-        if (!upstream.ok) return Response.json({ error: "Groq request failed (HTTP " + upstream.status + "): " + JSON.stringify(result && result.error ? result.error : result).slice(0, 1200) }, { status: 502 });
+        let upstream;
+        let result;
+        // Groq can occasionally reject malformed tool arguments from the model.
+        // Retry those specific failures with progressively lower temperature.
+        for (let attempt = 0; attempt < 3; attempt++) {
+          upstream = await fetch(GROQ_URL, {
+            method: "POST",
+            headers: {
+              "Authorization": "Bearer " + env.GROQ_API_KEY,
+              "Content-Type": "application/json",
+              "User-Agent": "AsterPersonalAgent/0.5"
+            },
+            body: JSON.stringify({
+              model: MODEL,
+              messages: modelMessages,
+              tools,
+              tool_choice: requiresSearch ? "required" : "auto",
+              temperature: [0.2, 0.1, 0][attempt],
+              max_tokens: 900
+            })
+          });
+          result = await upstream.json();
+          if (upstream.ok) break;
+          const errorCode = result && result.error && result.error.code;
+          if (upstream.status !== 400 || errorCode !== "tool_use_failed" || attempt === 2) {
+            return Response.json({ error: "Groq request failed (HTTP " + upstream.status + "): " + JSON.stringify(result && result.error ? result.error : result).slice(0, 1200) }, { status: 502 });
+          }
+        }
         const assistantMessage = result && result.choices && result.choices[0] && result.choices[0].message;
         if (!assistantMessage) return Response.json({ error: "Groq returned an unexpected response." }, { status: 502 });
         const calls = Array.isArray(assistantMessage.tool_calls) ? assistantMessage.tool_calls : [];
