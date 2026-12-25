@@ -461,7 +461,9 @@ export default {
           const todays = (ts || []).filter(t => (t.lastRunAt || t.lastAutoRunAt || "").startsWith(day));
           const report = { date: day, generatedAt: new Date().toISOString(), summary: {
             aiRequests: m?.requests || 0, successfulRequests: m?.successes || 0, failedRequests: m?.errors || 0,
-            rateLimits: m?.rateLimits || 0, retries: m?.retries || 0, tokensReportedByProvider: m?.totalTokens || 0,
+            rateLimits: m?.rateLimits || 0, retries: m?.retries || 0,
+            retrySkipped: m?.retrySkipped || 0, quotaExhausted: m?.quotaExhausted || 0,
+            tokensReportedByProvider: m?.totalTokens || 0,
             averageLatencyMs: m?.averageLatencyMs || 0, tasksWorked: todays.length,
             tasksAwaitingReview: todays.filter(t => t.status === "awaiting_review").length,
             pendingAutoTasks: (ts || []).filter(t => t.autoRun === true && !t.done && Array.isArray(t.steps) && t.steps.some(s => !s.done)).length
@@ -547,7 +549,9 @@ export default {
           const todays = (ts || []).filter(t => (t.lastRunAt || t.lastAutoRunAt || "").startsWith(day));
           report = { date: day, generatedAt: new Date().toISOString(), generatedOnDemand: true, summary: {
             aiRequests: m?.requests || 0, successfulRequests: m?.successes || 0, failedRequests: m?.errors || 0,
-            rateLimits: m?.rateLimits || 0, retries: m?.retries || 0, tokensReportedByProvider: m?.totalTokens || 0,
+            rateLimits: m?.rateLimits || 0, retries: m?.retries || 0,
+            retrySkipped: m?.retrySkipped || 0, quotaExhausted: m?.quotaExhausted || 0,
+            tokensReportedByProvider: m?.totalTokens || 0,
             averageLatencyMs: m?.averageLatencyMs || 0, tasksWorked: todays.length,
             tasksAwaitingReview: todays.filter(t => t.status === "awaiting_review").length,
             pendingAutoTasks: (ts || []).filter(t => t.autoRun === true && !t.done && Array.isArray(t.steps) && t.steps.some(s => !s.done)).length
