@@ -18,19 +18,27 @@ async function gh(env, path, init={}) {
   if (!response.ok) throw new Error("GitHub API " + response.status + ": " + (data.message || "request failed"));
   return data;
 }
-async function groq(env, messages, maxTokens=1800) {
+async function groq(env, messages, maxTokens=1800, operation="app_builder") {
   const response = await groqRequest(env, {
     method:"POST",
     headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({model:MODEL,messages,temperature:0.2,max_completion_tokens:maxTokens})
-  }, {operation:"app_builder"});
+    body:JSON.stringify({model:MODEL,messages,temperature:0.1,max_completion_tokens:maxTokens,response_format:{type:"json_object"}})
+  }, {operation});
   const data=await response.json().catch(()=>({}));
   if(!response.ok) throw new Error(response.status===429?"Groq usage limit reached or Aster's safety budget is exhausted.":"AI request failed (HTTP "+response.status+").");
-  return data.choices?.[0]?.message?.content || "";
+  const choice=data.choices?.[0];
+  if(!choice?.message?.content) throw new Error("Groq returned an empty app-building response. Try again with a smaller first version.");
+  if(choice.finish_reason==="length") throw new Error("Aster's app-generation response hit Groq's output limit before it finished. Nothing was saved. Try a smaller first version with fewer features, or split the requested app into milestones.");
+  return choice.message.content;
 }
-function parseJson(text) {
+function parseJson(text, stage="app generation") {
   const cleaned=String(text).replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,"").trim();
-  return JSON.parse(cleaned);
+  try { return JSON.parse(cleaned); }
+  catch(error) {
+    const position=Number(error.message.match(/position\s+(\d+)/i)?.[1]);
+    const nearby=Number.isFinite(position) ? cleaned.slice(Math.max(0,position-90),Math.min(cleaned.length,position+90)) : "";
+    throw new Error("Aster received malformed JSON during "+stage+" (response length "+cleaned.length+" characters"+(Number.isFinite(position)?", parser position "+position:"")+"). The AI response may have been cut off or contained unescaped code. No generated files were saved. Try again with a smaller first version."+(nearby?" Near the error: "+nearby.replace(/[\r\n]+/g," "):""));
+  }
 }
 async function readProject(env,id) { return await env.ASTER_MEMORY.get("studio:project:"+id,"json"); }
 async function saveProject(env,p) {
@@ -81,6 +89,7 @@ export async function handleStudio(request,env,url) {
       ],6500,"app_builder_generate");
       const parsed=parseJson(generated,"source-code generation");
       if(!Array.isArray(parsed.files)||parsed.files.length<2||parsed.files.length>25) return json({error:"The generated file set was incomplete or too large. Try again with a smaller first milestone."},502);
+      if(parsed.files.some(f=>!f||typeof f.path!=="string"||typeof f.content!=="string")) return json({error:"The AI returned an invalid file entry. No files were saved; try generating a smaller first version."},502);
       if(parsed.files.some(f=>!f||typeof f.path!=="string"||typeof f.content!=="string")) return json({error:"The AI returned an invalid file entry. No files were saved; try generating a smaller first version."},502);
       const files=parsed.files.map(f=>({path:String(f.path||""),content:String(f.content||"")})); 
       for(const f of files) {
