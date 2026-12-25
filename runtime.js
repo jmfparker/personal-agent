@@ -82,15 +82,8 @@ export async function groqRequest(env, requestInit, options = {}) {
   const attempts = options.maxAttempts || MAX_ATTEMPTS;
   const operation = options.operation || "chat";
   let lastError;
-  // Conservative best-effort guard against exhausting the provider's daily free quota.
-  // KV is eventually consistent, so this is a soft ceiling rather than a billing-grade limiter.
-  try {
-    const day = new Date().toISOString().slice(0, 10);
-    const daily = await env.ASTER_MEMORY.get("ops:metrics:" + day, "json");
-    if ((daily?.totalTokens || 0) >= 160000 || (daily?.requests || 0) >= 150) {
-      return Response.json({ error: "Aster reached its daily safety limit and paused AI requests to preserve the remaining provider quota. It will resume after the UTC day resets." }, { status: 429 });
-    }
-  } catch {}
+  // Provider limits and Aster's configurable scheduler budget are the usage controls.
+  // Do not impose a separate hard-coded daily cap on chat or task requests here.
   for (let attempt = 0; attempt < attempts; attempt++) {
     const started = Date.now();
     try {
