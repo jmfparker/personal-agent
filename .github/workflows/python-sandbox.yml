@@ -1,5 +1,5 @@
 name: Aster Python Sandbox
-run-name: Python sandbox \${{ inputs.request_id }}
+run-name: Python sandbox ${{ inputs.request_id }}
 on:
   workflow_dispatch:
     inputs:
@@ -28,8 +28,8 @@ jobs:
           persist-credentials: false
       - name: Prepare isolated run
         env:
-          SCRIPT_B64: \${{ inputs.script_b64 }}
-          REQUEST_ID: \${{ inputs.request_id }}
+          SCRIPT_B64: ${{ inputs.script_b64 }}
+          REQUEST_ID: ${{ inputs.request_id }}
         run: |
           mkdir -p /tmp/aster-python
           python - <<'PY'
@@ -51,7 +51,7 @@ jobs:
         id: execute
         continue-on-error: true
         env:
-          REQUEST_ID: \${{ inputs.request_id }}
+          REQUEST_ID: ${{ inputs.request_id }}
         run: |
           set +e
           timeout --signal=KILL 25s docker run --rm \
@@ -61,7 +61,7 @@ jobs:
             --tmpfs /tmp:rw,noexec,nosuid,size=64m \
             --mount type=bind,src=/tmp/aster-python/main.py,dst=/sandbox/main.py,readonly \
             aster-python-sandbox:latest python -I /sandbox/main.py 2>&1 | head -c 16000 > /tmp/aster-python/output.txt
-          result_code=\${PIPESTATUS[0]}
+          result_code=${PIPESTATUS[0]}
           set -e
           export RESULT_CODE="$result_code"
           python - <<'PY'
@@ -80,7 +80,7 @@ jobs:
       - name: Return result to Aster
         if: always()
         env:
-          CALLBACK_TOKEN: \${{ inputs.callback_token }}
+          CALLBACK_TOKEN: ${{ inputs.callback_token }}
         run: |
           if [ -f /tmp/aster-python/result.json ]; then
             curl --fail --silent --show-error --max-time 15 \
