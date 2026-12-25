@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { easternDate, normalizeTeam, parseCandidateJson, rosterContainsPlayer, validateCandidateAgainstSchedule } from "./nba-data.js";
+import { easternDate, normalizeTeam, parseCandidateJson, findRosterPlayerId, rosterContainsPlayer, validateCandidateAgainstSchedule } from "./nba-data.js";
 
 const now = Date.parse("2026-12-25T22:00:00Z");
 const schedule = [
