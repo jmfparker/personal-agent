@@ -224,16 +224,15 @@ async function runNbaResearch(env) {
     if (pickSections.length > 1) {
       const intro = pickSections.shift();
       const allowed = scheduleVerified ? officialSchedule.filter(game => game.status === "upcoming") : [];
-      const teamTokens = game => [game.away, game.home, game.awayName, game.homeName]
-        .filter(Boolean).map(value => value.toLowerCase());
       const accepted = [];
       for (const section of pickSections) {
-        const gameLine = (section.match(/^Game:\s*(.+)$/im) || [])[1] || "";
+        const gameLine = (section.match(/^Game:\\s*(.+)$/im) || [])[1] || "";
         const matchupText = gameLine.toLowerCase();
         const matchedGame = allowed.find(game => {
-          const tokens = teamTokens(game);
-          const awayMatch = tokens.some(token => token.length >= 3 && matchupText.includes(token));
-          const homeMatch = tokens.some(token => token.length >= 3 && matchupText.includes(token));
+          const awayTokens = [game.away, game.awayName].filter(Boolean).map(value => value.toLowerCase());
+          const homeTokens = [game.home, game.homeName].filter(Boolean).map(value => value.toLowerCase());
+          const awayMatch = awayTokens.some(token => token.length >= 3 && matchupText.includes(token));
+          const homeMatch = homeTokens.some(token => token.length >= 3 && matchupText.includes(token));
           return awayMatch && homeMatch;
         });
         if (matchedGame) accepted.push(section);
