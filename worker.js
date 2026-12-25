@@ -352,7 +352,7 @@ async function runNbaResearch(env) {
       const failureCount = key => normalizedAudit.filter(row => row.failureReasons.some(reason => {
         const value = reason.toLowerCase();
         return key === "direct_access_blocked" ? /access blocked|http 403|http 429/.test(value) :
-          key === "no_explicit_sportsbook_source" ? /source does not explicitly identify|source url/.test(value) :
+          key === "no_explicit_sportsbook_source" ? /source does not explicitly identify|source url|sportsbook is missing/.test(value) :
           key === "missing_line" ? /line missing/.test(value) :
           key === "missing_odds" ? /odds missing/.test(value) :
           key === "missing_timestamp" ? /timestamp missing|stale|invalid/.test(value) :
@@ -1609,7 +1609,7 @@ export default {
     if (typeof body.message !== "string" || !body.message.trim() || body.message.length > 4000) {
       return Response.json({ error: "Send one message of up to 4,000 characters." }, { status: 400 });
     }
-    const wantsNbaResearch = /\\b(?:nba|basketball)\\b/i.test(body.message) && /\\b(?:fan.?duel|picks?|bets?|betting|props?|odds|slate|research|analy[sz]e)\\b/i.test(body.message) && /\\b(?:find|look|search|research|analy[sz]e|run|give|show|best|top|rank|check|what are|how are)\\b/i.test(body.message);
+    const wantsNbaResearch = /\\b(?:nba|basketball)\\b/i.test(body.message) && /\\b(?:fan.?duel|draft.?kings|betmgm|caesars|bet365|espn\\s*bet|fanatics|hard\\s*rock\\s*bet|bet\\s*rivers|bally\\s*bet|the\\s*score\\s*bet|circa\\s*sports|superbook|betfred|sportsbooks?|bookmakers?|picks?|bets?|betting|props?|odds|slate|research|analy[sz]e)\\b/i.test(body.message) && /\\b(?:find|look|search|research|analy[sz]e|run|give|show|best|top|rank|check|what are|how are)\\b/i.test(body.message);
     if (wantsNbaResearch) {
       try {
         const report=await runNbaResearch(env);
