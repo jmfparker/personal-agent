@@ -1663,8 +1663,10 @@ export default {
         const messages=Array.isArray(saved)?saved:[];
         messages.push({role:"user",content:body.message.trim()},{role:"assistant",content:reply});
         const finalMessages=messages.slice(-12);
-        await env.ASTER_MEMORY.put(memoryKey,JSON.stringify(finalMessages));
-        return Response.json({reply,messages:finalMessages,nbaResearch:true},{headers:{"cache-control":"no-store"}});
+        let conversationSaved = true;
+        try { await env.ASTER_MEMORY.put(memoryKey, JSON.stringify(finalMessages)); }
+        catch { conversationSaved = false; }
+        return Response.json({ reply, messages: finalMessages, nbaResearch: true, persistenceWarning: !conversationSaved }, { headers: { "cache-control": "no-store" } });
       } catch(error) { return Response.json({error:"NBA research couldn't complete: "+String(error.message||"Please try again.").slice(0,450)},{status:502}); }
     }
     let chatStage = "loading saved conversation";
@@ -1796,16 +1798,15 @@ export default {
       context.push({ role: "assistant", content: reply });
       const finalMessages = context.slice(-12);
       chatStage = "saving conversation";
-      await env.ASTER_MEMORY.put(memoryKey, JSON.stringify(finalMessages));
+      let conversationSaved = true;
+      try { await env.ASTER_MEMORY.put(memoryKey, JSON.stringify(finalMessages)); }
+      catch { conversationSaved = false; }
 
-      // Learn immediately from clear feedback/corrections, and periodically review ordinary conversation.
-      // This avoids spending an extra model call on every casual message.
+      // Update long-term learning only when the user explicitly asks or gives clear reusable feedback.
+      // Avoid a counter write and extra model call on ordinary turns; KV daily write quotas are finite.
       const explicitMemoryRequest = /\b(remember|save to memory|store this|forget|update my memory|from now on|going forward)\b/i.test(body.message);
       const learningSignal = /\b(i prefer|i'd prefer|i would prefer|i'd rather|i would rather|i meant|what i meant|that's not what|that is not what|not what i asked|you keep|you always|you never|please stop|stop doing|don't do that|do not do that|instead of|i want you to|i need you to|learn from|take that as|that's exactly what|that is exactly what|that's what i wanted|that is what i wanted|perfect,? that's|exactly right)\b/i.test(body.message);
-      const exchangeKey = "ops:memory-exchanges";
-      const userExchangeCount = Number(await env.ASTER_MEMORY.get(exchangeKey) || "0") + 1;
-      await env.ASTER_MEMORY.put(exchangeKey, String(userExchangeCount));
-      if (explicitMemoryRequest || learningSignal || userExchangeCount % 4 === 0) try {
+      if (explicitMemoryRequest || learningSignal) try {
         const currentProfile = await env.ASTER_MEMORY.get(profileKey) || "";
         const learningContext = context.slice(-10).map(message => ({
           role: message.role,
